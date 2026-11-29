@@ -5,7 +5,7 @@ import {
   SEASON_DAYS, medalFor, percentOfBest, playDay, startState,
 } from '../engine.ts';
 import { dayName, localDate, neighbours, pickDate } from '../puzzles.ts';
-import { type MeadowFlower, hint, hintReason, meadow, streak } from '../meta.ts';
+import { type MeadowFlower, hint, hintReason, meadow, nextGoal, review, streak } from '../meta.ts';
 
 // All puzzles are bundled (about 1 KB each).
 const files = import.meta.glob<Puzzle>('../../puzzles/*.json', { eager: true, import: 'default' });
@@ -143,7 +143,7 @@ const FLOWER: Record<Medal, string> = { bronze: '🌼', silver: '🌸', gold: '�
 function shareText(honey: number, pct: number, medal: Medal, days: number): string {
   const row = picks.map((c, i) => CARD_ICON[puzzle.days[i].cards[c].kind]).join('');
   const fire = days >= 2 ? ` · 🔥${days}` : '';
-  return `Hiveday #${puzzle.number} · ${MEDAL[medal].icon} ${pct}% · 🍯 ${honey.toLocaleString()}${fire}\n${row}\n${location.origin}${location.pathname}`;
+  return `Hiveday #${puzzle.number} ${MEDAL[medal].icon} ${pct}% of the best hive · 🍯 ${honey.toLocaleString()}${fire}\n${row}\nBeat me: ${location.origin}${location.pathname}`;
 }
 
 function meadowGrid(flowers: MeadowFlower[], highlight?: string): string {
@@ -182,9 +182,9 @@ function render() {
 
   app.innerHTML = `
   <header class="top">
-    <button class="icon-btn" data-act="help" aria-label="How to play">?</button>
+    <button class="icon-btn" data-act="help" aria-label="How to play" title="How to play">?</button>
     <h1>Hiveday</h1>
-    <button class="icon-btn meadow-btn" data-act="meadow" aria-label="Your meadow">🌼${flowers.length ? `<i>${flowers.length}</i>` : ''}</button>
+    <button class="icon-btn meadow-btn" data-act="meadow" aria-label="Your meadow" title="Your meadow">🌼${flowers.length ? `<i>${flowers.length}</i>` : ''}</button>
   </header>
   <nav class="days">
     ${nb.prev ? `<a href="?d=${nb.prev}" data-go="${nb.prev}">‹ Prev</a>` : '<span></span>'}
@@ -198,7 +198,7 @@ function render() {
     <div class="stats">
       <span title="Bees">🐝 <b>${s.bees}</b></span>
       <span title="Flowers">🌼 <b>${s.flowers}</b></span>
-      ${s.queens ? `<span title="Queens: +${s.queens} bee${s.queens > 1 ? 's' : ''} every morning">👑 <b>${s.queens}</b></span>` : ''}
+      ${s.queens ? `<span title="Queens: +${s.queens} bee${s.queens > 1 ? 's' : ''} every morning">👑 <b>+${s.queens}</b><small>/morning</small></span>` : ''}
       <span class="honey" title="Honey (your score)">🍯 <b>${s.honey.toLocaleString()}</b>
         ${lastGain && lastGain.day === picks.length ? `<i class="pop">+${lastGain.honey}</i>` : ''}</span>
     </div>
@@ -210,8 +210,8 @@ function render() {
 
     ${day ? `
       <p class="today"><b>Day ${picks.length + 1} of ${SEASON_DAYS}</b> · ${WEATHER[day.weather].icon} ${WEATHER[day.weather].note}${s.queens ? ` · 👑 +${s.queens} bee${s.queens > 1 ? 's' : ''} this morning` : ''}</p>
-      <div class="cards">${cards}</div>
-      ${tip !== null ? `<p class="tip-text">💡 ${hintReason(day.cards[tip].kind)}</p>` : ''}` : `
+      ${tip !== null ? `<p class="tip-text">💡 ${hintReason(day.cards[tip].kind)} Harvest pays more later.</p>` : ''}
+      <div class="cards">${cards}</div>` : `
       <p class="today"><b>Season over!</b> You made ${s.honey.toLocaleString()} honey.</p>`}
 
     <div class="actions">
@@ -226,17 +226,23 @@ function render() {
   ${showResult && over ? `
   <div class="overlay" data-act="close">
     <div class="panel" role="dialog" aria-label="Today's result">
-      <div class="medal">${MEDAL[medal].icon}</div>
-      <h2>${pct >= 100 ? 'You beat the beekeeper!' : `${MEDAL[medal].name} · ${pct}%`}</h2>
-      <p>${s.honey.toLocaleString()} honey. The best possible was ${puzzle.best.toLocaleString()}.</p>
-      <p class="row">${picks.map((c, i) => CARD_ICON[puzzle.days[i].cards[c].kind]).join('')}</p>
-      <p class="grew">${FLOWER[medal]} A new flower grew in your meadow${days >= 2 ? ` · 🔥 ${days} days in a row` : ''}</p>
+      <h2 class="grew">${FLOWER[medal]} Flower planted!</h2>
       ${meadowGrid(flowers.slice(-14), date)}
+      <p class="small">${flowers.length === 1 ? 'Your meadow has its first flower' : `${flowers.length} flowers in your meadow`}${days >= 2 ? ` · 🔥 ${days} days in a row` : ''}</p>
+      <div class="score">
+        <span class="medal">${MEDAL[medal].icon}</span>
+        <span><b>${s.honey.toLocaleString()} honey</b> · ${MEDAL[medal].name} · ${pct}% of the best hive<br>
+        <small>${nextGoal(pct)}${pct >= 70 ? ` · best possible ${puzzle.best.toLocaleString()}` : ''}</small></span>
+      </div>
+      ${(() => { const r = review(puzzle.days, picks, pct); return `
+      <p class="why">${r.why}</p>
+      <p class="try">💡 <b>Try tomorrow:</b> ${r.tip}</p>`; })()}
+      <p class="row" title="The cards you played">${picks.map((c, i) => CARD_ICON[puzzle.days[i].cards[c].kind]).join('')}</p>
       <div class="actions">
         <button class="btn primary" data-act="share">Share result</button>
         <button class="btn" data-act="close">Close</button>
       </div>
-      <p class="small">Come back tomorrow for a new season.</p>
+      <p class="small">A new season starts at midnight.</p>
     </div>
   </div>` : ''}
 
@@ -256,10 +262,11 @@ function render() {
     <div class="panel help" role="dialog" aria-label="How to play">
       ${BEE_SVG}
       <h2>How to play</h2>
-      <p>🌼 Each flower feeds 3 bees. Each fed bee makes 1 honey a day.</p>
-      <p>🃏 Every day, pick 1 of 3 cards.</p>
-      <p>🍯 Make the most honey in ${SEASON_DAYS} days.</p>
-      <p class="small">🌧️ Rain: no honey that day · 🌸 Bloom: honey ×2.<br>Grow early, cash in late. Undo is free; submit once.</p>
+      <p>🌼 Each flower feeds 3 bees. <b>No flower = bee sleeps 💤</b></p>
+      <p>🐝 Each fed bee makes 1 honey a day.</p>
+      <p>🃏 Every day, pick 1 of 3 cards. Make the most 🍯 in ${SEASON_DAYS} days.</p>
+      <p>🌧️ Rain: no honey that day. 🌸 Bloom: honey ×2.</p>
+      <p><b>Grow early, Harvest late.</b> Undo is free; you submit once.</p>
       <button class="btn primary" data-act="close-help">Let's buzz</button>
     </div>
   </div>` : ''}`;

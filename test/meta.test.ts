@@ -47,3 +47,36 @@ describe('hint', () => {
     expect(hint(startState(), day(['harvest', 'hatch', 'queen']))).not.toBe(0);
   });
 });
+
+import { nextGoal, review } from '../src/meta.ts';
+import type { Card } from '../src/engine.ts';
+
+describe('review', () => {
+  const c = {
+    hatch: { kind: 'hatch', bees: 3 } as Card, plant: { kind: 'plant', flowers: 1 } as Card,
+    queen: { kind: 'queen' } as Card, harvest: { kind: 'harvest', mult: 3 } as Card,
+  };
+  const season = (weather: ('sun' | 'rain' | 'bloom')[] = []): Day[] => Array.from({ length: 12 }, (_, i) =>
+    ({ weather: weather[i] ?? 'sun', cards: [c.hatch, c.plant, i < 4 ? c.queen : c.harvest] }));
+
+  it('blames a rained-out harvest first', () => {
+    const days = season(['sun', 'sun', 'sun', 'sun', 'sun', 'rain']);
+    const r = review(days, [2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1], 40);
+    expect(r.why).toContain('day 6');
+  });
+  it('points out sleeping bees', () => {
+    const r = review(season(), Array(12).fill(0), 20);
+    expect(r.tip).toContain('Plant');
+  });
+  it('notices a run with no harvest', () => {
+    const r = review(season(), [2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 50);
+    expect(r.why).toContain('never used a Harvest');
+  });
+  it('celebrates a perfect run', () => {
+    expect(review(season(), Array(12).fill(1), 100).why).toContain('best hive');
+  });
+  it('gives the next medal goal', () => {
+    expect(nextGoal(23)).toContain('Silver');
+    expect(nextGoal(95)).toContain('Diamond');
+  });
+});
