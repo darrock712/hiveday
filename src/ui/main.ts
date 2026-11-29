@@ -5,6 +5,7 @@ import {
   SEASON_DAYS, medalFor, percentOfBest, playDay, startState,
 } from '../engine.ts';
 import { dayName, localDate, neighbours, pickDate } from '../puzzles.ts';
+import { type MeadowFlower, hint, hintReason, meadow, streak } from '../meta.ts';
 
 // All puzzles are bundled (about 1 KB each).
 const files = import.meta.glob<Puzzle>('../../puzzles/*.json', { eager: true, import: 'default' });
@@ -22,11 +23,27 @@ let puzzle!: Puzzle;
 let picks: number[] = [];
 let showHelp = !localStorage.getItem('hiveday:seen-help');
 let showResult = false;
+let showMeadow = false;
 let lastGain: { day: number; honey: number } | null = null;
 
-const submittedKey = (d: string) => `hiveday:submitted:${d}`;
+const SUBMITTED = 'hiveday:submitted:';
+const submittedKey = (d: string) => `${SUBMITTED}${d}`;
 function loadSubmitted(d: string): Submitted | null {
   try { return JSON.parse(localStorage.getItem(submittedKey(d)) ?? 'null'); } catch { return null; }
+}
+
+/** Every day this player has submitted, as meadow flowers. */
+function myMeadow(): MeadowFlower[] {
+  const results = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i)!;
+    if (!key.startsWith(SUBMITTED)) continue;
+    const d = key.slice(SUBMITTED.length);
+    const p = puzzles.get(d);
+    const s = loadSubmitted(d);
+    if (p && s) results.push({ date: d, number: p.number, honey: s.honey, best: p.best });
+  }
+  return meadow(results);
 }
 
 function open(wanted: string) {
@@ -121,9 +138,18 @@ function strip(gains: number[]): string {
   }).join('')}</ol>`;
 }
 
-function shareText(honey: number, pct: number, medal: Medal): string {
+const FLOWER: Record<Medal, string> = { bronze: '🌼', silver: '🌸', gold: '🌻', diamond: '🌺' };
+
+function shareText(honey: number, pct: number, medal: Medal, days: number): string {
   const row = picks.map((c, i) => CARD_ICON[puzzle.days[i].cards[c].kind]).join('');
-  return `Hiveday #${puzzle.number} · ${MEDAL[medal].icon} ${pct}% · 🍯 ${honey.toLocaleString()}\n${row}\n${location.origin}${location.pathname}`;
+  const fire = days >= 2 ? ` · 🔥${days}` : '';
+  return `Hiveday #${puzzle.number} · ${MEDAL[medal].icon} ${pct}% · 🍯 ${honey.toLocaleString()}${fire}\n${row}\n${location.origin}${location.pathname}`;
+}
+
+function meadowGrid(flowers: MeadowFlower[], highlight?: string): string {
+  if (!flowers.length) return '<p class="small">No flowers yet. Submit a day to plant your first one.</p>';
+  return `<div class="meadow">${flowers.map(f =>
+    `<span class="${f.date === highlight ? 'new' : ''}" title="#${f.number} · ${MEDAL[f.medal].name} ${f.pct}%">${FLOWER[f.medal]}</span>`).join('')}</div>`;
 }
 
 // ---------- render ----------
@@ -137,11 +163,16 @@ function render() {
   const pct = percentOfBest(s.honey, puzzle.best);
   const medal = medalFor(pct);
   const preview = date > today;
+  const flowers = myMeadow();
+  const days = streak(flowers.map(f => f.date), today);
+  // Brand-new players get a suggested card on their first two days.
+  const tip = day && !submitted && flowers.length === 0 && picks.length < 2 ? hint(s, day) : null;
 
   const cards = day ? day.cards.map((c, i) => {
     const t = cardText(c);
     const r = playDay(s, day, i);
-    return `<button class="card ${c.kind}" data-pick="${i}">
+    return `<button class="card ${c.kind} ${tip === i ? 'tip' : ''}" data-pick="${i}">
+      ${tip === i ? '<span class="tip-badge">Try this</span>' : ''}
       <span class="icon">${CARD_ICON[c.kind]}</span>
       <span class="name">${t.name}</span>
       <span class="effect">${t.effect}</span>
@@ -153,7 +184,7 @@ function render() {
   <header class="top">
     <button class="icon-btn" data-act="help" aria-label="How to play">?</button>
     <h1>Hiveday</h1>
-    <span class="icon-btn ghost"></span>
+    <button class="icon-btn meadow-btn" data-act="meadow" aria-label="Your meadow">🌼${flowers.length ? `<i>${flowers.length}</i>` : ''}</button>
   </header>
   <nav class="days">
     ${nb.prev ? `<a href="?d=${nb.prev}" data-go="${nb.prev}">‹ Prev</a>` : '<span></span>'}
@@ -179,7 +210,8 @@ function render() {
 
     ${day ? `
       <p class="today"><b>Day ${picks.length + 1} of ${SEASON_DAYS}</b> · ${WEATHER[day.weather].icon} ${WEATHER[day.weather].note}${s.queens ? ` · 👑 +${s.queens} bee${s.queens > 1 ? 's' : ''} this morning` : ''}</p>
-      <div class="cards">${cards}</div>` : `
+      <div class="cards">${cards}</div>
+      ${tip !== null ? `<p class="tip-text">💡 ${hintReason(day.cards[tip].kind)}</p>` : ''}` : `
       <p class="today"><b>Season over!</b> You made ${s.honey.toLocaleString()} honey.</p>`}
 
     <div class="actions">
@@ -198,11 +230,24 @@ function render() {
       <h2>${pct >= 100 ? 'You beat the beekeeper!' : `${MEDAL[medal].name} · ${pct}%`}</h2>
       <p>${s.honey.toLocaleString()} honey. The best possible was ${puzzle.best.toLocaleString()}.</p>
       <p class="row">${picks.map((c, i) => CARD_ICON[puzzle.days[i].cards[c].kind]).join('')}</p>
+      <p class="grew">${FLOWER[medal]} A new flower grew in your meadow${days >= 2 ? ` · 🔥 ${days} days in a row` : ''}</p>
+      ${meadowGrid(flowers.slice(-14), date)}
       <div class="actions">
-        <button class="btn primary" data-act="share">Copy result</button>
+        <button class="btn primary" data-act="share">Share result</button>
         <button class="btn" data-act="close">Close</button>
       </div>
       <p class="small">Come back tomorrow for a new season.</p>
+    </div>
+  </div>` : ''}
+
+  ${showMeadow ? `
+  <div class="overlay" data-act="close-meadow">
+    <div class="panel" role="dialog" aria-label="Your meadow">
+      <h2>Your meadow</h2>
+      <p>${flowers.length} flower${flowers.length === 1 ? '' : 's'} · 🔥 ${days} day${days === 1 ? '' : 's'} in a row</p>
+      ${meadowGrid(flowers)}
+      <p class="small">Every day you submit grows a flower:<br>🌼 Bronze · 🌸 Silver · 🌻 Gold · 🌺 Diamond</p>
+      <button class="btn primary" data-act="close-meadow">Back to the hive</button>
     </div>
   </div>` : ''}
 
@@ -241,10 +286,12 @@ app.addEventListener('click', async e => {
   if (!actEl) return;
   const act = actEl.dataset.act;
   // Clicking the dark backdrop closes; clicks inside the panel don't.
-  if ((act === 'close' || act === 'close-help') && actEl.classList.contains('overlay') && t !== actEl) return;
+  if (act?.startsWith('close') && actEl.classList.contains('overlay') && t !== actEl) return;
 
   switch (act) {
     case 'help': showHelp = true; break;
+    case 'meadow': showMeadow = true; break;
+    case 'close-meadow': showMeadow = false; break;
     case 'close-help': showHelp = false; localStorage.setItem('hiveday:seen-help', '1'); break;
     case 'undo': picks.pop(); lastGain = null; break;
     case 'restart': picks = []; lastGain = null; break;
@@ -259,7 +306,12 @@ app.addEventListener('click', async e => {
     case 'share': {
       const { state } = played();
       const pct = percentOfBest(state.honey, puzzle.best);
-      const text = shareText(state.honey, pct, medalFor(pct));
+      const text = shareText(state.honey, pct, medalFor(pct), streak(myMeadow().map(f => f.date), today));
+      // Phones get the system share sheet; desktops copy to the clipboard.
+      if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+        try { await navigator.share({ text }); } catch { /* closed the sheet */ }
+        return;
+      }
       try { await navigator.clipboard.writeText(text); actEl.textContent = 'Copied!'; } catch { prompt('Copy your result:', text); }
       return;
     }
