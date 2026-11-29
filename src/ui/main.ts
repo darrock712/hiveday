@@ -1,4 +1,5 @@
-import '@fontsource-variable/fredoka';
+import '@fontsource/pixelify-sans/400.css';
+import '@fontsource/pixelify-sans/600.css';
 import './style.css';
 import {
   type Board, type Medal, type Puzzle, type Tile, CELLS, TILES,
@@ -9,6 +10,7 @@ import {
   BLOSSOMS, DROPS_FOR, DROPS_PER_FRUIT, RAIN_EVERY, addDays, afterHint, bestMove, blossomFor, cheer, growth, liveHint, nextGoal, streakInfo,
 } from '../meta.ts';
 import { treeSvg } from './tree.ts';
+import { icon, spriteRects } from './sprites.ts';
 
 // All puzzles are bundled (well under 1 KB each).
 const files = import.meta.glob<Puzzle>('../../puzzles/*.json', { eager: true, import: 'default' });
@@ -93,37 +95,48 @@ function results(): { date: string; medal: Medal; pct: number }[] {
 // ---------- board drawing ----------
 
 function hexSize(max = 33): number {
-  const width = Math.min(app.clientWidth || 400, 460) - 4;
+  const width = Math.min(app.clientWidth || 400, 460) - 12;
   return Math.max(16, Math.min(max, width / (7 * Math.sqrt(3))));
 }
 
 function boardHtml(b: Board, locked: boolean, s = hexSize()): string {
   const w = Math.sqrt(3) * s;
   const sc = score(b);
+  const pad = 4;
+  const hex = (cx: number, cy: number, r: number) => [0, 1, 2, 3, 4, 5]
+    .map(k => { const a = Math.PI / 180 * (60 * k - 90); return `${(cx + r * Math.cos(a)).toFixed(1)},${(cy + r * Math.sin(a)).toFixed(1)}`; }).join(' ');
   const cells = CELLS.map(([q, r], i) => {
-    const x = w * (q + r / 2) + w * 3;
-    const y = 1.5 * s * r + 1.5 * s * 3;
+    const cx = pad + w * (q + r / 2) + w * 3.5;
+    const cy = pad + s + 1.5 * s * (r + 3);
     const t = b[i];
     let cls = 'empty';
-    let inner = '';
+    let sprite = '';
     let label = 'Empty cell';
-    if (t === 'rock') { cls = 'rock'; inner = '🪨'; label = 'Rock'; }
-    else if (t === 'bug') { cls = 'bug'; inner = '🐛'; label = 'Bug: flowers next to it make nothing'; }
+    let extra = '';
+    if (t === 'rock') { cls = 'rock'; sprite = 'rock'; label = 'Rock'; }
+    else if (t === 'bug') { cls = 'bug'; sprite = 'bug'; label = 'Bug: flowers next to it make nothing'; }
     else if (t === 'hive') {
       const h = sc.perHive.get(i) ?? 0;
       cls = `hive ${h ? '' : 'lonely'}`;
-      inner = `🐝<span class="made">${h ? `+${h}` : ''}</span>`;
+      sprite = 'hive';
       label = `Hive making ${h} honey`;
+      if (h) extra = `<text class="made" x="${cx.toFixed(1)}" y="${(cy + s * 0.78).toFixed(1)}" text-anchor="middle" font-size="${(s * 0.5).toFixed(1)}">+${h}</text>`;
     } else if (t === 'flower') {
       cls = `flower ${eaten(b, i) ? 'eaten' : sc.working.has(i) ? 'working' : 'idle'}`;
-      inner = '🌼';
-      label = eaten(b, i) ? 'Flower being eaten by a bug' : 'Flower';
-    } else if (t === 'pond') { cls = 'pond'; inner = '💧'; label = 'Pond'; }
-    const disabled = locked || isFixed(t);
-    return `<button class="cell ${cls}" data-cell="${i}" aria-label="${label}" title="${label}" ${disabled ? 'disabled' : ''}
-      style="left:${x + 1.5}px;top:${y + 1.5}px;width:${w - 3}px;height:${2 * s - 3}px;font-size:${s * 0.85}px">${inner}</button>`;
+      sprite = 'flower';
+      label = eaten(b, i) ? 'Flower being eaten by a bug' : sc.working.has(i) ? 'Working flower' : 'Flower not touching a hive';
+    } else if (t === 'pond') { cls = 'pond'; sprite = 'pond'; label = 'Pond'; }
+    const size = s * 1.25;
+    const fixed = locked || isFixed(t);
+    return `<g class="cell ${cls}" data-cell="${i}" ${fixed ? 'data-locked="1"' : 'tabindex="0"'} role="button" aria-label="${label}">
+      <title>${label}</title>
+      <polygon class="tile" points="${hex(cx, cy, s - 1)}"/>
+      ${sprite ? `<svg x="${(cx - size / 2).toFixed(1)}" y="${(cy - size / 2 - (t === 'hive' ? s * 0.12 : 0)).toFixed(1)}" width="${size.toFixed(1)}" height="${size.toFixed(1)}" viewBox="0 0 16 16" shape-rendering="crispEdges">${spriteRects(sprite)}</svg>` : ''}
+      ${extra}</g>`;
   }).join('');
-  return `<div class="board" style="width:${w * 7}px;height:${s * 2 + 1.5 * s * 6}px">${cells}</div>`;
+  const W = w * 7 + pad * 2;
+  const H = s * 2 + 1.5 * s * 6 + pad * 2;
+  return `<svg class="board" width="${W.toFixed(0)}" height="${H.toFixed(0)}" viewBox="0 0 ${W.toFixed(1)} ${H.toFixed(1)}">${cells}</svg>`;
 }
 
 /** Spoiler-free, like Wordle: how well you did and how your tree is doing, never your layout. */
@@ -153,9 +166,14 @@ function growthText(drops: number): string {
   return `${left} more drop${left === 1 ? '' : 's'} to grow into a <b>${g.next.name}</b>`;
 }
 
+/** The tree is drawn as SVG, then shrunk onto a tiny canvas and scaled back up, so it matches the pixel sprites. */
+const TREE_PIXELS = 84;
 function treeHtml(drops: number, colour: string, water = 0): string {
   const g = growth(drops);
-  return `${treeSvg({ index: g.index, progress: g.progress, colour, showNext: true, water, fruit: g.fruit })}
+  const svg = treeSvg({ index: g.index, progress: g.progress, colour, showNext: true, fruit: g.fruit });
+  const rain = Array.from({ length: water }, (_, i) =>
+    `<span class="drop" style="left:${60 + ((i * 37) % 70)}px;animation-delay:${0.18 * i}s">${icon('drop', 20)}</span>`).join('');
+  return `<div class="tree-box"><canvas class="tree-px" width="${TREE_PIXELS}" height="${TREE_PIXELS}" role="img" aria-label="Your tree: ${g.stage.name}" data-svg="${encodeURIComponent(svg)}"></canvas>${rain}</div>
     <div class="bar"><i style="width:${Math.round(g.progress * 100)}%"></i></div>
     <p class="small">${growthText(drops)}</p>`;
 }
@@ -193,7 +211,7 @@ function render() {
   app.innerHTML = `
   <header class="top">
     <button class="icon-btn" data-act="help" aria-label="How to play" title="How to play">?</button>
-    <h1>Hiveday</h1>
+    <h1>${icon('bee', 30)}Hiveday</h1>
     <button class="icon-btn tree-btn" data-act="tree" aria-label="Your tree" title="Your tree">🌳${drops ? `<i>${drops}</i>` : ''}</button>
   </header>
   <nav class="days">
@@ -201,14 +219,14 @@ function render() {
     <span class="title">#${puzzle.number} · ${dayName(puzzle.number)}${date > today ? ' <small>(preview)</small>' : ''}</span>
     ${nb.next ? `<a href="?d=${nb.next}" data-go="${nb.next}">Next ›</a>` : '<span></span>'}
   </nav>
-  ${sunday ? '<p class="sunday">🐛 Bug Sunday: more bugs, double water for your tree!</p>' : ''}
+  ${sunday ? `<p class="sunday">${icon('bug', 18)} Bug Sunday: more bugs, double water for your tree!</p>` : ''}
   ${yPuzzle && res.length ? `<button class="yesterday" data-act="yesterday">${yMine ? `Yesterday: ${MEDAL[yMine.medal].icon} ${yMine.pct}%` : 'Missed yesterday?'} · See the best garden ›</button>` : ''}
 
   <main>
     <ol class="rules">
-      <li>🌼 Flowers next to a 🐝 hive make honey.</li>
-      <li>💧 Ponds double the flowers next to them.</li>
-      <li>🐛 Bugs eat the flowers next to them.</li>
+      <li>${icon('flower', 20)} Flowers next to a ${icon('hive', 20)} hive make honey.</li>
+      <li>${icon('pond', 20)} Ponds double the flowers next to them.</li>
+      <li>${icon('bug', 20)} Bugs eat the flowers next to them.</li>
     </ol>
     <div class="score-line"><span class="honey">🍯 ${sc.honey}</span>${locked ? `<span class="medal-chip">${MEDAL[medal].icon} ${pct}%</span>` : placedAny ? medalSoFar(pct) : ''}</div>
 
@@ -218,7 +236,7 @@ function render() {
 
     ${locked ? '' : `<div class="tray">${TILES.filter(t => puzzle.tray[t] > 0).map(t => `
       <button class="tile ${hand === t ? 'on' : ''}" data-hand="${t}" ${left[t] ? '' : 'disabled'} aria-pressed="${hand === t}">
-        ${hand === t && left[t] ? '<span class="check">✓</span>' : ''}<span class="i">${ICON[t]}</span>${NAME[t]}<b>×${left[t]}</b></button>`).join('')}</div>`}
+        ${hand === t && left[t] ? '<span class="check">✓</span>' : ''}<span class="i">${icon(t, 34)}</span>${NAME[t]}<b>×${left[t]}</b></button>`).join('')}</div>`}
 
     <div class="actions">
       ${locked
@@ -239,7 +257,7 @@ function render() {
         <span><b>${sc.honey} honey</b> · ${MEDAL[medal].name} · ${pct}% of the best<br>
         <small>${nextGoal(pct)}${days >= 2 ? ` · 🔥 ${days} days in a row` : ''}</small></span>
       </div>
-      <p class="tip">💡 ${move ? `Moving one ${ICON[move.tile]} ${NAME[move.tile].toLowerCase()} could have made <b>+${move.gain} honey</b>. ` : ''}${afterHint(board, pct)}</p>
+      <p class="tip">💡 ${move ? `Moving one ${icon(move.tile, 18)} ${NAME[move.tile].toLowerCase()} could have made <b>+${move.gain} honey</b>. ` : ''}${afterHint(board, pct)}</p>
       <div class="actions">
         <button class="btn primary" data-act="share">Share result</button>
         <button class="btn" data-act="close">Close</button>
@@ -275,16 +293,30 @@ function render() {
   ${showHelp ? `
   <div class="overlay" data-act="close-help">
     <div class="panel help" role="dialog" aria-label="How to play">
-      <h2>🐝 How to play</h2>
+      <h2>${icon('bee', 28)} How to play</h2>
       <p>Place all of today's tiles on the honeycomb.</p>
-      <p>🌼 Each flower next to a 🐝 hive makes <b>1 honey</b>. Next to two hives? <b>2 honey.</b></p>
-      <p>💧 Flowers next to a pond make <b>double</b>.</p>
-      <p>🐛 Bugs and 🪨 rocks come with the board. Flowers next to a bug make <b>nothing</b>. Sundays have extra bugs.</p>
+      <p>${icon('flower', 20)} Each flower next to a ${icon('hive', 20)} hive makes <b>1 honey</b>. Next to two hives? <b>2 honey.</b></p>
+      <p>${icon('pond', 20)} Flowers next to a pond make <b>double</b>.</p>
+      <p>${icon('bug', 20)} Bugs and ${icon('rock', 20)} rocks come with the board. Flowers next to a bug make <b>nothing</b>. Sundays have extra bugs.</p>
       <p>Move tiles as much as you like, then submit once. Everyone gets the same board!</p>
       <p class="small">Every day you play waters your tree 🌳. Better days water it more.</p>
       <button class="btn primary" data-act="close-help">Let's buzz</button>
     </div>
   </div>` : ''}`;
+  drawTrees();
+}
+
+function drawTrees() {
+  app.querySelectorAll<HTMLCanvasElement>('canvas[data-svg]').forEach(c => {
+    const img = new Image();
+    img.onload = () => {
+      const ctx = c.getContext('2d')!;
+      ctx.imageSmoothingEnabled = false;
+      ctx.clearRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+    };
+    img.src = `data:image/svg+xml;charset=utf-8,${c.dataset.svg}`;
+  });
 }
 
 // ---------- events ----------
@@ -297,8 +329,8 @@ app.addEventListener('click', async e => {
   const handEl = t.closest<HTMLElement>('[data-hand]');
   if (handEl) { hand = handEl.dataset.hand as Tile; render(); return; }
 
-  const cellEl = t.closest<HTMLButtonElement>('[data-cell]');
-  if (cellEl && !cellEl.disabled) {
+  const cellEl = t.closest<SVGGElement>('[data-cell]');
+  if (cellEl && cellEl.dataset.locked !== '1') {
     const i = Number(cellEl.dataset.cell);
     const here = board[i];
     if (here && !isFixed(here)) { board[i] = null; hand = here as Tile; } // pick it back up
@@ -354,6 +386,11 @@ app.addEventListener('submit', e => {
   const n = String(new FormData(form).get('n') ?? '').trim().slice(0, 20);
   if (n) localStorage.setItem(TREE_NAME, n); else localStorage.removeItem(TREE_NAME);
   render();
+});
+
+app.addEventListener('keydown', e => {
+  const cell = (e.target as Element).closest?.('[data-cell]');
+  if (cell && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); (cell as SVGGElement).dispatchEvent(new MouseEvent('click', { bubbles: true })); }
 });
 
 let resizeTimer = 0;

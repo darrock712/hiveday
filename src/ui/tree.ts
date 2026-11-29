@@ -85,10 +85,12 @@ function stage(index: number, p: number, colour: string, fruit = 0): string {
  */
 export function treeSvg(opts: { index: number; progress: number; colour: string; showNext: boolean; water?: number; fruit?: number }): string {
   const { index, progress, colour, showNext, water = 0, fruit = 0 } = opts;
-  const ghost = showNext && index < 5 ? `<g class="ghost">${stage(index + 1, 0.3, colour)}</g>` : '';
+  // Drawn with inline styles (not CSS) so it also works when the SVG is turned into a pixelated image.
+  const ghost = showNext && index < 5 ? `<g opacity=".28" filter="url(#shadow)">${stage(index + 1, 0.3, colour)}</g>` : '';
   const drops = Array.from({ length: water }, (_, i) =>
     `<text class="fall" x="${70 + ((i * 37) % 60)}" y="20" style="animation-delay:${0.15 * i}s">💧</text>`).join('');
-  return `<svg class="tree" viewBox="0 0 200 200" role="img" aria-label="Your tree">
+  return `<svg class="tree" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" role="img" aria-label="Your tree">
+    <defs><filter id="shadow"><feColorMatrix type="matrix" values="0 0 0 0 .17  0 0 0 0 .1  0 0 0 0 .02  0 0 0 1 0"/></filter></defs>
     <ellipse cx="100" cy="182" rx="70" ry="10" fill="#8a5a2b" opacity=".35"/>
     ${ghost}
     <g class="grown">${stage(index, progress, colour, fruit)}</g>
