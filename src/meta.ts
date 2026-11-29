@@ -1,5 +1,5 @@
 // Things that last between days: streaks and the tree you grow. Pure functions.
-import { type Board, type Medal, NEIGHBOURS, eaten, score } from './garden.ts';
+import { type Board, type Medal, type Tile, NEIGHBOURS, eaten, isFixed, score } from './garden.ts';
 
 export function addDays(date: string, n: number): string {
   const d = new Date(`${date}T00:00:00Z`);
@@ -7,27 +7,40 @@ export function addDays(date: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** Days in a row with a submitted puzzle. Stays alive until a whole day is missed. */
-export function streak(played: Iterable<string>, today: string): number {
+/** Days of play needed to earn a rain day: one missed day that doesn't break your streak. */
+export const RAIN_EVERY = 7;
+
+export interface StreakInfo { current: number; best: number; rainReady: boolean; rainDays: string[] }
+
+/**
+ * Streaks with a soft landing. Each run of 7 played days earns a 🌧️ rain day: the next missed day is
+ * covered and the streak carries on. Today never breaks a streak (you might still play it).
+ */
+export function streakInfo(played: Iterable<string>, today: string): StreakInfo {
   const set = new Set(played);
-  let day = set.has(today) ? today : addDays(today, -1);
-  let n = 0;
-  while (set.has(day)) { n++; day = addDays(day, -1); }
-  return n;
+  const first = [...set].sort()[0];
+  if (!first) return { current: 0, best: 0, rainReady: false, rainDays: [] };
+  let current = 0;
+  let best = 0;
+  let sinceRain = 0;
+  const rainDays: string[] = [];
+  for (let d = first; d <= today; d = addDays(d, 1)) {
+    if (set.has(d)) { current++; sinceRain++; }
+    else if (d === today) break;
+    else if (sinceRain >= RAIN_EVERY) { rainDays.push(d); sinceRain = 0; }
+    else { current = 0; sinceRain = 0; }
+    best = Math.max(best, current);
+  }
+  return { current, best, rainReady: sinceRain >= RAIN_EVERY, rainDays };
 }
 
-/** The longest run of days in a row ever played. */
-export function bestStreak(played: Iterable<string>): number {
-  const set = new Set(played);
-  let best = 0;
-  for (const d of set) {
-    if (set.has(addDays(d, -1))) continue; // only count from the start of a run
-    let n = 0;
-    let day = d;
-    while (set.has(day)) { n++; day = addDays(day, 1); }
-    best = Math.max(best, n);
-  }
-  return best;
+/** Days in a row with a submitted puzzle (rain days keep it alive). */
+export const streak = (played: Iterable<string>, today: string) => streakInfo(played, today).current;
+
+/** The longest streak ever. */
+export function bestStreak(played: Iterable<string>, today?: string): number {
+  const list = [...played].sort();
+  return list.length ? streakInfo(list, today ?? list[list.length - 1]).best : 0;
 }
 
 // ---------- the tree you grow ----------
@@ -47,15 +60,21 @@ export const STAGES: Stage[] = [
   { name: 'Honey tree', from: 100 },
 ];
 
-export interface Growth { index: number; stage: Stage; next?: Stage; progress: number }
+/** After the Honey tree, the tree never stops: a new golden fruit grows every 50 drops. */
+export const DROPS_PER_FRUIT = 50;
+
+export interface Growth { index: number; stage: Stage; next?: Stage; progress: number; fruit: number; toNextFruit: number }
 
 export function growth(drops: number): Growth {
   let index = 0;
   STAGES.forEach((s, i) => { if (drops >= s.from) index = i; });
   const stage = STAGES[index];
   const next = STAGES[index + 1];
-  const progress = next ? (drops - stage.from) / (next.from - stage.from) : 1;
-  return { index, stage, next, progress };
+  const last = STAGES[STAGES.length - 1].from;
+  const fruit = next ? 0 : Math.floor((drops - last) / DROPS_PER_FRUIT);
+  const toNextFruit = next ? 0 : DROPS_PER_FRUIT - ((drops - last) % DROPS_PER_FRUIT);
+  const progress = next ? (drops - stage.from) / (next.from - stage.from) : 1 - toNextFruit / DROPS_PER_FRUIT;
+  return { index, stage, next, progress, fruit, toNextFruit };
 }
 
 export function totalDrops(medals: Medal[]): number {
@@ -89,6 +108,30 @@ export function nextGoal(pct: number): string {
 }
 
 // ---------- hints ----------
+
+export interface Move { tile: Tile; gain: number }
+
+/**
+ * The single move that would have helped most: lift one placed tile and put it on another empty cell.
+ * Tells players a concrete tactic without showing them the whole answer.
+ */
+export function bestMove(b: Board): Move | null {
+  const base = score(b).honey;
+  let top: Move | null = null;
+  b.forEach((t, from) => {
+    if (!t || isFixed(t)) return;
+    const work = [...b];
+    work[from] = null;
+    work.forEach((u, to) => {
+      if (u !== null || to === from) return;
+      work[to] = t;
+      const gain = score(work).honey - base;
+      if (gain > 0 && (!top || gain > top.gain)) top = { tile: t as Tile, gain };
+      work[to] = null;
+    });
+  });
+  return top;
+}
 
 /** One short, live hint about the board as it is now, or null when there's nothing to point out. */
 export function liveHint(b: Board): string | null {

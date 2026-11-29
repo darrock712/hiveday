@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CELLS, NEIGHBOURS, emptyBoard } from '../src/garden.ts';
 import {
-  addDays, afterHint, bestStreak, blossomFor, cheer, growth, liveHint, nextGoal, streak, totalDrops,
+  addDays, afterHint, bestMove, bestStreak, blossomFor, cheer, growth, liveHint, nextGoal, streak, streakInfo, totalDrops,
 } from '../src/meta.ts';
 
 const centre = CELLS.findIndex(([q, r]) => q === 0 && r === 0);
@@ -16,6 +16,19 @@ describe('streaks', () => {
   it('finds the longest run ever', () => {
     expect(bestStreak(['2026-12-01', '2026-12-02', '2026-12-05', '2026-12-06', '2026-12-07'])).toBe(3);
     expect(bestStreak([])).toBe(0);
+  });
+  it('a rain day covers one missed day after 7 played days', () => {
+    const week = Array.from({ length: 7 }, (_, i) => addDays('2026-12-01', i)); // 1st..7th
+    const info = streakInfo([...week, '2026-12-09'], '2026-12-09'); // missed the 8th
+    expect(info.current).toBe(8);
+    expect(info.rainDays).toEqual(['2026-12-08']);
+    // only 6 days played: no rain day yet, so a miss breaks it
+    expect(streak([...week.slice(0, 6), '2026-12-08'], '2026-12-08')).toBe(1);
+  });
+  it('says when a rain day is ready', () => {
+    const week = Array.from({ length: 7 }, (_, i) => addDays('2026-12-01', i));
+    expect(streakInfo(week, '2026-12-07').rainReady).toBe(true);
+    expect(streakInfo(week.slice(0, 3), '2026-12-03').rainReady).toBe(false);
   });
   it('crosses year ends', () => {
     expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
@@ -32,7 +45,12 @@ describe('tree', () => {
     expect(growth(4).stage.name).toBe('Sprout');
     expect(growth(8).progress).toBeCloseTo(0.5);
     expect(growth(500).next).toBeUndefined();
-    expect(growth(500).progress).toBe(1);
+  });
+  it('never stops growing: a fruit every 50 drops after the Honey tree', () => {
+    expect(growth(100).fruit).toBe(0);
+    expect(growth(149).fruit).toBe(0);
+    expect(growth(150).fruit).toBe(1);
+    expect(growth(160).toNextFruit).toBe(40);
   });
   it('unlocks a blossom colour every 7 days in a row', () => {
     expect(blossomFor(6)).toBe(0);
@@ -47,6 +65,22 @@ describe('tree', () => {
 });
 
 describe('hints', () => {
+  it('finds the single move that helps most', () => {
+    const b = emptyBoard({ rocks: [], bugs: [] });
+    b[centre] = 'hive';
+    b[n0] = 'flower';
+    b[0] = 'flower'; // far away, makes nothing
+    const m = bestMove(b);
+    expect(m?.tile).toBe('flower');
+    expect(m?.gain).toBe(1);
+  });
+  it('returns null when nothing helps', () => {
+    const b = emptyBoard({ rocks: [], bugs: [] });
+    b[centre] = 'hive';
+    b[n0] = 'flower';
+    expect(bestMove(b)).toBeNull();
+  });
+
   it('points out a bug eating a flower first', () => {
     const b = emptyBoard({ rocks: [], bugs: [n1] });
     b[centre] = 'hive';

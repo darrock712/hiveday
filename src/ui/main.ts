@@ -4,9 +4,9 @@ import {
   type Board, type Medal, type Puzzle, type Tile, CELLS, TILES,
   decode, eaten, emptyBoard, isFixed, medalFor, percentOfBest, remaining, score,
 } from '../garden.ts';
-import { dayName, localDate, neighbours, pickDate } from '../puzzles.ts';
+import { dayName, isBugSunday, localDate, neighbours, pickDate } from '../puzzles.ts';
 import {
-  BLOSSOMS, DROPS_FOR, addDays, afterHint, bestStreak, blossomFor, cheer, growth, liveHint, nextGoal, streak, totalDrops,
+  BLOSSOMS, DROPS_FOR, DROPS_PER_FRUIT, RAIN_EVERY, addDays, afterHint, bestMove, blossomFor, cheer, growth, liveHint, nextGoal, streakInfo,
 } from '../meta.ts';
 import { treeSvg } from './tree.ts';
 
@@ -69,6 +69,12 @@ function open(wanted: string) {
 }
 
 /** Every submitted day, with its medal. */
+/** Water a day gives: by medal, doubled on Bug Sundays. */
+const dropsFor = (d: string, m: Medal) => DROPS_FOR[m] * (isBugSunday(d) ? 2 : 1);
+
+const TREE_NAME = 'hiveday:tree-name';
+const treeName = () => localStorage.getItem(TREE_NAME) ?? '';
+
 function results(): { date: string; medal: Medal; pct: number }[] {
   const out = [];
   for (let i = 0; i < localStorage.length; i++) {
@@ -86,8 +92,8 @@ function results(): { date: string; medal: Medal; pct: number }[] {
 
 // ---------- board drawing ----------
 
-function hexSize(max = 29): number {
-  const width = Math.min(app.clientWidth || 400, 440) - 8;
+function hexSize(max = 33): number {
+  const width = Math.min(app.clientWidth || 400, 460) - 4;
   return Math.max(16, Math.min(max, width / (7 * Math.sqrt(3))));
 }
 
@@ -120,41 +126,36 @@ function boardHtml(b: Board, locked: boolean, s = hexSize()): string {
   return `<div class="board" style="width:${w * 7}px;height:${s * 2 + 1.5 * s * 6}px">${cells}</div>`;
 }
 
-function shareBoard(b: Board): string {
-  const rows = new Map<number, string[]>();
-  CELLS.forEach(([, r], i) => {
-    const t = b[i];
-    const e = t === 'rock' ? '🪨' : t === 'bug' ? '🐛' : t ? ICON[t] : '🟨';
-    rows.set(r, [...(rows.get(r) ?? []), e]);
-  });
-  return [...rows.entries()].sort((a, z) => a[0] - z[0])
-    .map(([r, cells]) => ' '.repeat(Math.abs(r)) + cells.join('')).join('\n');
-}
-
-function shareText(honey: number, pct: number, medal: Medal, days: number): string {
+/** Spoiler-free, like Wordle: how well you did and how your tree is doing, never your layout. */
+function shareText(pct: number, medal: Medal, days: number, drops: number): string {
+  const filled = Math.max(1, Math.min(10, Math.round(pct / 10)));
+  const bar = '🟨'.repeat(filled) + '⬜'.repeat(10 - filled);
+  const g = growth(drops);
+  const tree = ['🌰', '🌱', '🌿', '🌳', '🌸', '🍯'][g.index];
   const fire = days >= 2 ? ` · 🔥${days}` : '';
-  return `Hiveday #${puzzle.number} ${MEDAL[medal].icon} ${pct}% · 🍯 ${honey}${fire}\n${shareBoard(board)}\nBeat me: ${location.origin}${location.pathname}`;
+  const sunday = isBugSunday(date) ? ' 🐛' : '';
+  return `Hiveday #${puzzle.number}${sunday} ${MEDAL[medal].icon} ${pct}%\n${bar}\n${tree} ${g.stage.name}${fire}\nBeat me: ${location.origin}${location.pathname}`;
 }
 
-/** Live medal tiers while placing. Diamond stays a surprise until you submit. */
-function tiersHtml(pct: number): string {
-  const fill = Math.min(pct, 90) / 90 * 100;
-  return `<div class="tiers" aria-label="Medal so far">
-    <div class="track"><i style="width:${fill}%"></i></div>
-    <span class="on">🥉</span><span class="${pct >= 70 ? 'on' : ''}">🥈 70%</span><span class="${pct >= 90 ? 'on' : ''}">🥇 90%+</span>
-  </div>`;
+/** Just the medal you'd get right now: no thresholds, so it can't be used to hill-climb. Diamond stays a surprise. */
+function medalSoFar(pct: number): string {
+  const m = pct >= 90 ? 'gold' : medalFor(pct);
+  return `<span class="medal-chip" title="Medal so far">${MEDAL[m].icon}</span>`;
 }
 
 function growthText(drops: number): string {
   const g = growth(drops);
-  if (!g.next) return `🏆 Your ${g.stage.name.toLowerCase()} is fully grown.`;
+  if (!g.next) {
+    const f = g.fruit ? ` · ${g.fruit} golden fruit so far` : '';
+    return `${g.toNextFruit} more drop${g.toNextFruit === 1 ? '' : 's'} to grow a <b>golden fruit</b>${f}`;
+  }
   const left = g.next.from - drops;
   return `${left} more drop${left === 1 ? '' : 's'} to grow into a <b>${g.next.name}</b>`;
 }
 
 function treeHtml(drops: number, colour: string, water = 0): string {
   const g = growth(drops);
-  return `${treeSvg({ index: g.index, progress: g.progress, colour, showNext: true, water })}
+  return `${treeSvg({ index: g.index, progress: g.progress, colour, showNext: true, water, fruit: g.fruit })}
     <div class="bar"><i style="width:${Math.round(g.progress * 100)}%"></i></div>
     <p class="small">${growthText(drops)}</p>`;
 }
@@ -170,10 +171,15 @@ function render() {
   const allPlaced = TILES.every(t => left[t] === 0);
   const nb = neighbours(dates, date, today);
   const res = results();
-  const drops = totalDrops(res.map(r => r.medal));
+  const drops = res.reduce((t, r) => t + dropsFor(r.date, r.medal), 0);
   const playedDates = res.map(r => r.date);
-  const days = streak(playedDates, today);
-  const best = bestStreak(playedDates);
+  const st = streakInfo(playedDates, today);
+  const days = st.current;
+  const best = st.best;
+  const name = treeName();
+  const g = growth(drops);
+  const sunday = isBugSunday(date);
+  const move = locked ? bestMove(board) : null;
   const blossom = BLOSSOMS[blossomFor(best)];
   const pct = percentOfBest(sc.honey, puzzle.best);
   const medal = medalFor(pct);
@@ -195,20 +201,20 @@ function render() {
     <span class="title">#${puzzle.number} · ${dayName(puzzle.number)}${date > today ? ' <small>(preview)</small>' : ''}</span>
     ${nb.next ? `<a href="?d=${nb.next}" data-go="${nb.next}">Next ›</a>` : '<span></span>'}
   </nav>
-  ${yPuzzle ? `<button class="yesterday" data-act="yesterday">${yMine ? `Yesterday: ${MEDAL[yMine.medal].icon} ${yMine.pct}%` : 'Missed yesterday?'} · See the best garden ›</button>` : ''}
+  ${sunday ? '<p class="sunday">🐛 Bug Sunday: more bugs, double water for your tree!</p>' : ''}
+  ${yPuzzle && res.length ? `<button class="yesterday" data-act="yesterday">${yMine ? `Yesterday: ${MEDAL[yMine.medal].icon} ${yMine.pct}%` : 'Missed yesterday?'} · See the best garden ›</button>` : ''}
 
   <main>
     <ol class="rules">
       <li>🌼 Flowers next to a 🐝 hive make honey.</li>
-      <li>💧 Ponds double the flowers next to them. 🐛 Bugs eat them.</li>
-      <li>Place every tile, then submit.</li>
+      <li>💧 Ponds double the flowers next to them.</li>
+      <li>🐛 Bugs eat the flowers next to them.</li>
     </ol>
-    <div class="score-line"><span class="honey">🍯 ${sc.honey}</span>${locked ? `<span class="medal-chip">${MEDAL[medal].icon} ${pct}%</span>` : ''}</div>
-    ${!locked && placedAny ? tiersHtml(pct) : ''}
+    <div class="score-line"><span class="honey">🍯 ${sc.honey}</span>${locked ? `<span class="medal-chip">${MEDAL[medal].icon} ${pct}%</span>` : placedAny ? medalSoFar(pct) : ''}</div>
 
     ${boardHtml(board, locked)}
 
-    <p class="hint">${hint ?? (allPlaced && !locked ? 'All placed! Keep moving tiles, or submit.' : locked ? 'Submitted. A new garden comes at midnight.' : 'Pick a tile below, then tap the honeycomb. Tap a placed tile to pick it up.')}</p>
+    <p class="hint">${hint ?? (allPlaced && !locked ? 'All placed! Keep moving tiles, or submit.' : locked ? 'Submitted. A new garden comes at midnight.' : 'Place every tile, then submit. Pick one below and tap the honeycomb; tap a placed tile to pick it up.')}</p>
 
     ${locked ? '' : `<div class="tray">${TILES.filter(t => puzzle.tray[t] > 0).map(t => `
       <button class="tile ${hand === t ? 'on' : ''}" data-hand="${t}" ${left[t] ? '' : 'disabled'} aria-pressed="${hand === t}">
@@ -226,14 +232,14 @@ function render() {
   <div class="overlay" data-act="close">
     <div class="panel" role="dialog" aria-label="Today's result">
       <h2 class="cheer">${cheer(pct)}</h2>
-      ${watered ? `<p class="watered">+${watered} 💧 for your tree</p>` : ''}
+      ${watered ? `<p class="watered">+${watered} 💧 for ${name || 'your tree'}${sunday ? ' (Bug Sunday ×2!)' : ''}</p>` : ''}
       ${treeHtml(drops, blossom.colour, watered)}
       <div class="score">
         <span class="medal">${MEDAL[medal].icon}</span>
         <span><b>${sc.honey} honey</b> · ${MEDAL[medal].name} · ${pct}% of the best<br>
         <small>${nextGoal(pct)}${days >= 2 ? ` · 🔥 ${days} days in a row` : ''}</small></span>
       </div>
-      <p class="tip">💡 ${afterHint(board, pct)}</p>
+      <p class="tip">💡 ${move ? `Moving one ${ICON[move.tile]} ${NAME[move.tile].toLowerCase()} could have made <b>+${move.gain} honey</b>. ` : ''}${afterHint(board, pct)}</p>
       <div class="actions">
         <button class="btn primary" data-act="share">Share result</button>
         <button class="btn" data-act="close">Close</button>
@@ -245,10 +251,12 @@ function render() {
   ${showTree ? `
   <div class="overlay" data-act="close-tree">
     <div class="panel" role="dialog" aria-label="Your tree">
-      <h2>Your ${growth(drops).stage.name.toLowerCase()}</h2>
+      <h2>${name ? `${name} the ${g.stage.name.toLowerCase()}` : `Your ${g.stage.name.toLowerCase()}`}</h2>
       <p>${drops} 💧 so far${days ? ` · 🔥 ${days} day${days === 1 ? '' : 's'} in a row` : ''}</p>
       ${treeHtml(drops, blossom.colour)}
-      <p class="small">Every day you play waters your tree. Better days water it more:<br>🥉 +${DROPS_FOR.bronze} · 🥈 +${DROPS_FOR.silver} · 🥇 +${DROPS_FOR.gold} · 💎 +${DROPS_FOR.diamond}</p>
+      ${g.index >= 1 ? `<form class="name" data-form="name"><input name="n" maxlength="20" placeholder="Name your tree" value="${name.replace(/[<>"&]/g, '')}" aria-label="Tree name"><button class="btn">Save</button></form>` : ''}
+      <p class="small">${st.rainReady ? '🌧️ Rain day ready: miss one day and your streak is safe.' : `🌧️ Play ${RAIN_EVERY} days in a row to earn a rain day: one missed day that keeps your streak.`}</p>
+      <p class="small">Every day you play waters your tree. Better days water it more:<br>🥉 +${DROPS_FOR.bronze} · 🥈 +${DROPS_FOR.silver} · 🥇 +${DROPS_FOR.gold} · 💎 +${DROPS_FOR.diamond} · 🐛 Sundays ×2.<br>Once it's fully grown, a golden fruit every ${DROPS_PER_FRUIT} drops.</p>
       <p class="small">🌸 Blossom colour: <b>${blossom.name}</b>${blossomFor(best) < BLOSSOMS.length - 1 ? ` · play ${(blossomFor(best) + 1) * 7} days in a row to unlock ${BLOSSOMS[blossomFor(best) + 1].name}` : ' · all colours unlocked'}</p>
       <button class="btn primary" data-act="close-tree">Back to the hive</button>
     </div>
@@ -271,7 +279,7 @@ function render() {
       <p>Place all of today's tiles on the honeycomb.</p>
       <p>🌼 Each flower next to a 🐝 hive makes <b>1 honey</b>. Next to two hives? <b>2 honey.</b></p>
       <p>💧 Flowers next to a pond make <b>double</b>.</p>
-      <p>🐛 Bugs and 🪨 rocks come with the board. Flowers next to a bug make <b>nothing</b>.</p>
+      <p>🐛 Bugs and 🪨 rocks come with the board. Flowers next to a bug make <b>nothing</b>. Sundays have extra bugs.</p>
       <p>Move tiles as much as you like, then submit once. Everyone gets the same board!</p>
       <p class="small">Every day you play waters your tree 🌳. Better days water it more.</p>
       <button class="btn primary" data-act="close-help">Let's buzz</button>
@@ -317,16 +325,17 @@ app.addEventListener('click', async e => {
       const honey = score(board).honey;
       localStorage.setItem(key(date), JSON.stringify({ honey, board } satisfies Submitted));
       localStorage.removeItem(draftKey(date));
-      watered = DROPS_FOR[medalFor(percentOfBest(honey, puzzle.best))];
+      watered = dropsFor(date, medalFor(percentOfBest(honey, puzzle.best)));
       showResult = true;
       break;
     }
     case 'result': showResult = true; break;
     case 'close': showResult = false; watered = 0; break;
     case 'share': {
-      const honey = score(board).honey;
-      const pct = percentOfBest(honey, puzzle.best);
-      const text = shareText(honey, pct, medalFor(pct), streak(results().map(r => r.date), today));
+      const pct = percentOfBest(score(board).honey, puzzle.best);
+      const res = results();
+      const text = shareText(pct, medalFor(pct), streakInfo(res.map(r => r.date), today).current,
+        res.reduce((t, r) => t + dropsFor(r.date, r.medal), 0));
       if (navigator.share && matchMedia('(pointer: coarse)').matches) {
         try { await navigator.share({ text }); } catch { /* closed the sheet */ }
         return;
@@ -335,6 +344,15 @@ app.addEventListener('click', async e => {
       return;
     }
   }
+  render();
+});
+
+app.addEventListener('submit', e => {
+  const form = (e.target as HTMLElement).closest<HTMLFormElement>('[data-form="name"]');
+  if (!form) return;
+  e.preventDefault();
+  const n = String(new FormData(form).get('n') ?? '').trim().slice(0, 20);
+  if (n) localStorage.setItem(TREE_NAME, n); else localStorage.removeItem(TREE_NAME);
   render();
 });
 

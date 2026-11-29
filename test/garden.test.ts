@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type Board, CELLS, NEIGHBOURS, decode, emptyBoard, encode, medalFor, percentOfBest, remaining, score } from '../src/garden.ts';
-import { checkQuality, makeBoard, makePuzzle, puzzleNumber } from '../src/generate.ts';
+import { checkQuality, isBugSunday, makeBoard, makePuzzle, puzzleNumber } from '../src/generate.ts';
 import { bestFlowers, obvious, solve } from '../src/solver.ts';
 
 const centre = CELLS.findIndex(([q, r]) => q === 0 && r === 0);
@@ -121,6 +121,19 @@ describe('generator', () => {
   it('the same seed always gives the same board', () => {
     expect(makeBoard('a')).toEqual(makeBoard('a'));
     expect(makeBoard('a')).not.toEqual(makeBoard('b'));
+  });
+  it('puts at most one bug in the middle ring', () => {
+    const middle = new Set([centre, ...NEIGHBOURS[centre]]);
+    for (let i = 0; i < 40; i++) {
+      const p = makeBoard('bugs:' + i, i % 2 === 0);
+      expect(p.bugs.filter(b => middle.has(b)).length).toBeLessThanOrEqual(1);
+      expect(new Set([...p.bugs, ...p.rocks]).size).toBe(p.bugs.length + p.rocks.length);
+    }
+  });
+  it('Bug Sundays have more bugs', () => {
+    expect(isBugSunday('2026-12-06')).toBe(true);
+    expect(isBugSunday('2026-12-07')).toBe(false);
+    expect(makeBoard('sun', true).bugs.length).toBeGreaterThanOrEqual(3);
   });
   it('numbers puzzles from launch day', () => {
     expect(puzzleNumber('2026-12-01')).toBe(1);

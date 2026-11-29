@@ -1,6 +1,9 @@
 // Seeded puzzle generator. The same date always gives the same board and tray.
 import { type Puzzle, type Tray, CELLS, encode } from './garden.ts';
 import { obvious, solve } from './solver.ts';
+import { isBugSunday } from './puzzles.ts';
+
+export { isBugSunday };
 
 export const LAUNCH_DATE = '2026-12-01'; // puzzle #1
 
@@ -20,21 +23,22 @@ export function rngFrom(seed: string): () => number {
 
 // Tuning knobs.
 export const TUNING = {
-  rocks: [3, 7], // inclusive range
-  bugs: [1, 3], // hungry bugs, placed within 2 steps of the middle so they get in the way
+  rocks: [2, 6], // inclusive range
+  bugs: [1, 3], // hungry bugs anywhere on the board, at most one in the middle ring
+  sundayBugs: [3, 4], // Bug Sunday: more bugs (and double water in the game)
   hives: [2, 3],
   ponds: [1, 2],
-  flowers: [8, 12],
+  flowers: [10, 13],
   /** The obvious answer must leave room for a better one, but not be hopeless. */
   obviousRange: [0.7, 0.92] as const,
 };
 
 const between = (rng: () => number, [lo, hi]: number[]) => lo + Math.floor(rng() * (hi - lo + 1));
 
-export function makeBoard(seed: string): Pick<Puzzle, 'rocks' | 'bugs' | 'tray'> {
+export function makeBoard(seed: string, bugSunday = false): Pick<Puzzle, 'rocks' | 'bugs' | 'tray'> {
   const rng = rngFrom(seed);
   const ids = CELLS.map((_, i) => i);
-  const inner = ids.filter(i => { const [q, r] = CELLS[i]; return Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r)) <= 2; });
+  const inner = new Set(ids.filter(i => { const [q, r] = CELLS[i]; return Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r)) <= 1; }));
   const taken = new Set<number>();
   const pickFrom = (from: number[], n: number) => {
     const out: number[] = [];
@@ -45,7 +49,15 @@ export function makeBoard(seed: string): Pick<Puzzle, 'rocks' | 'bugs' | 'tray'>
     return out.sort((a, b) => a - b);
   };
   const rocks = pickFrom(ids, between(rng, TUNING.rocks));
-  const bugs = pickFrom(inner, between(rng, TUNING.bugs));
+  // Bugs go anywhere, but at most one in the middle ring, so there's no fixed "ring around the bugs" recipe.
+  const bugs: number[] = [];
+  const nBugs = between(rng, bugSunday ? TUNING.sundayBugs : TUNING.bugs);
+  while (bugs.length < nBugs) {
+    const [c] = pickFrom(ids, 1);
+    if (inner.has(c) && bugs.some(b => inner.has(b))) { taken.delete(c); continue; }
+    bugs.push(c);
+  }
+  bugs.sort((a, b) => a - b);
   const tray: Tray = {
     hive: between(rng, TUNING.hives),
     pond: between(rng, TUNING.ponds),
@@ -54,15 +66,19 @@ export function makeBoard(seed: string): Pick<Puzzle, 'rocks' | 'bugs' | 'tray'>
   return { rocks, bugs, tray };
 }
 
-export interface Quality { ok: boolean; best: number; obvious: number; ratio: number }
+export interface Quality { ok: boolean; best: number; obvious: number; ratio: number; sameHives: boolean }
 
 export function checkQuality(p: Pick<Puzzle, 'rocks' | 'bugs' | 'tray'>): Quality & { layout: string } {
   const sol = solve(p);
   const best = sol.honey;
-  const ob = obvious(p).honey;
+  const obv = obvious(p);
+  const ob = obv.honey;
   const ratio = best > 0 ? ob / best : 1;
   const [lo, hi] = TUNING.obviousRange;
-  return { ok: best > 0 && ratio >= lo && ratio <= hi, best, obvious: ob, ratio, layout: encode(sol.board) };
+  // If the best garden puts its hives where the obvious answer does, the puzzle is just "polish the obvious".
+  const hivesOf = (b: typeof sol.board) => b.map((t, i) => (t === 'hive' ? i : -1)).filter(i => i >= 0).join(',');
+  const sameHives = hivesOf(sol.board) === hivesOf(obv.board);
+  return { ok: best > 0 && ratio >= lo && ratio <= hi && !sameHives, best, obvious: ob, ratio, sameHives, layout: encode(sol.board) };
 }
 
 export function puzzleNumber(date: string): number {
@@ -73,7 +89,7 @@ export function puzzleNumber(date: string): number {
 /** The puzzle for a date, rerolling the seed until the obvious answer can be beaten. */
 export function makePuzzle(date: string): Puzzle & { attempts: number; obvious: number } {
   for (let attempt = 0; attempt < 300; attempt++) {
-    const p = makeBoard(`hiveday-garden:${date}:${attempt}`);
+    const p = makeBoard(`hiveday-garden:${date}:${attempt}`, isBugSunday(date));
     const q = checkQuality(p);
     if (q.ok) return { number: puzzleNumber(date), date, ...p, best: q.best, layout: q.layout, attempts: attempt + 1, obvious: q.obvious };
   }

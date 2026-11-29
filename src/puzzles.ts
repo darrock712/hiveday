@@ -37,3 +37,8 @@ const NAMES = [
 export function dayName(n: number): string {
   return NAMES[(((n - 1) % NAMES.length) + NAMES.length) % NAMES.length];
 }
+
+/** Sundays are Bug Sundays: more bugs on the board, double water for your tree. */
+export function isBugSunday(date: string): boolean {
+  return new Date(`${date}T00:00:00Z`).getUTCDay() === 0;
+}
