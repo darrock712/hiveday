@@ -23,7 +23,7 @@ export function bestFlowers(b: Board, count: number): { honey: number; cells: nu
   return { honey: top.reduce((t, [v]) => t + v, 0), cells: top.map(([, i]) => i) };
 }
 
-export function solve(p: Pick<Puzzle, 'rocks' | 'tray'>): Solution {
+export function solve(p: Pick<Puzzle, 'rocks' | 'bugs' | 'tray'>): Solution {
   const base = emptyBoard(p);
   const free = CELLS.map((_, i) => i).filter(i => base[i] === null);
   let best: Solution = { honey: -1, board: base };
@@ -54,7 +54,7 @@ export function solve(p: Pick<Puzzle, 'rocks' | 'tray'>): Solution {
  * A sensible player: puts each hive (then each pond) wherever it helps most right now,
  * then fills the best flower spots. This is the "obvious" answer a puzzle should beat.
  */
-export function obvious(p: Pick<Puzzle, 'rocks' | 'tray'>): Solution {
+export function obvious(p: Pick<Puzzle, 'rocks' | 'bugs' | 'tray'>): Solution {
   const b = emptyBoard(p);
   const place = (tile: 'hive' | 'pond', n: number) => {
     for (let k = 0; k < n; k++) {

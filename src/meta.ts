@@ -1,5 +1,5 @@
-// Things that last between days: streaks and the garden you grow. Pure functions.
-import { type Board, type Medal, NEIGHBOURS, score } from './garden.ts';
+// Things that last between days: streaks and the tree you grow. Pure functions.
+import { type Board, type Medal, NEIGHBOURS, eaten, score } from './garden.ts';
 
 export function addDays(date: string, n: number): string {
   const d = new Date(`${date}T00:00:00Z`);
@@ -16,60 +16,103 @@ export function streak(played: Iterable<string>, today: string): number {
   return n;
 }
 
-// ---------- the garden you collect ----------
+/** The longest run of days in a row ever played. */
+export function bestStreak(played: Iterable<string>): number {
+  const set = new Set(played);
+  let best = 0;
+  for (const d of set) {
+    if (set.has(addDays(d, -1))) continue; // only count from the start of a run
+    let n = 0;
+    let day = d;
+    while (set.has(day)) { n++; day = addDays(day, 1); }
+    best = Math.max(best, n);
+  }
+  return best;
+}
 
-/** Plants earned for a day. Better days grow the garden faster; every day grows something. */
-export const PLANTS_FOR: Record<Medal, number> = { bronze: 1, silver: 2, gold: 3, diamond: 5 };
+// ---------- the tree you grow ----------
 
-export interface GardenLevel { name: string; from: number; size: number; plants: string[] }
+/** Water earned for a day. Every day waters the tree; better days water it more. */
+export const DROPS_FOR: Record<Medal, number> = { bronze: 2, silver: 3, gold: 4, diamond: 5 };
 
-/** Garden sizes. Each one is a bigger plot with new kinds of plants. */
-export const LEVELS: GardenLevel[] = [
-  { name: 'Flower pot', from: 0, size: 4, plants: ['🌱', '🌼'] },
-  { name: 'Window box', from: 5, size: 9, plants: ['🌼', '🌷'] },
-  { name: 'Flower bed', from: 15, size: 16, plants: ['🌼', '🌷', '🌻'] },
-  { name: 'Cottage garden', from: 35, size: 30, plants: ['🌼', '🌷', '🌻', '🌹', '🪻'] },
-  { name: 'Wild meadow', from: 70, size: 48, plants: ['🌼', '🌷', '🌻', '🌹', '🪻', '🌺', '🍀'] },
-  { name: 'Royal orchard', from: 120, size: 70, plants: ['🌼', '🌷', '🌻', '🌹', '🪻', '🌺', '🍀', '🌳', '🍎'] },
+export interface Stage { name: string; from: number }
+
+/** The tree's growth stages, by total water. */
+export const STAGES: Stage[] = [
+  { name: 'Seed', from: 0 },
+  { name: 'Sprout', from: 4 },
+  { name: 'Sapling', from: 12 },
+  { name: 'Young tree', from: 28 },
+  { name: 'Blossom tree', from: 55 },
+  { name: 'Honey tree', from: 100 },
 ];
 
-export function levelFor(plants: number): { level: GardenLevel; next?: GardenLevel; index: number } {
+export interface Growth { index: number; stage: Stage; next?: Stage; progress: number }
+
+export function growth(drops: number): Growth {
   let index = 0;
-  LEVELS.forEach((l, i) => { if (plants >= l.from) index = i; });
-  return { level: LEVELS[index], next: LEVELS[index + 1], index };
+  STAGES.forEach((s, i) => { if (drops >= s.from) index = i; });
+  const stage = STAGES[index];
+  const next = STAGES[index + 1];
+  const progress = next ? (drops - stage.from) / (next.from - stage.from) : 1;
+  return { index, stage, next, progress };
 }
 
-export function totalPlants(medals: Medal[]): number {
-  return medals.reduce((t, m) => t + PLANTS_FOR[m], 0);
+export function totalDrops(medals: Medal[]): number {
+  return medals.reduce((t, m) => t + DROPS_FOR[m], 0);
 }
 
-/** The garden as a list of plants to draw, oldest first. Deterministic so it looks the same every visit. */
-export function gardenPlants(plants: number): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < plants; i++) {
-    const { level } = levelFor(i);
-    out.push(level.plants[(i * 7 + 3) % level.plants.length]);
-  }
-  return out;
+/** Blossom colours. A new one unlocks for every 7 days in a row you've ever played. */
+export const BLOSSOMS = [
+  { name: 'Pink', colour: '#f5a3c4' },
+  { name: 'Snow', colour: '#ffffff' },
+  { name: 'Lilac', colour: '#c7a4f0' },
+  { name: 'Gold', colour: '#ffd24a' },
+];
+
+export function blossomFor(best: number): number {
+  return Math.min(BLOSSOMS.length - 1, Math.floor(best / 7));
+}
+
+export function cheer(pct: number): string {
+  if (pct >= 100) return 'Perfect garden!';
+  if (pct >= 90) return 'Brilliant!';
+  if (pct >= 70) return 'Lovely garden!';
+  return 'Nice start!';
 }
 
 export function nextGoal(pct: number): string {
-  if (pct >= 100) return 'You found the perfect garden!';
+  if (pct >= 100) return 'You found the best garden there is.';
   if (pct >= 90) return 'Next: 💎 Diamond at 100%';
   if (pct >= 70) return 'Next: 🥇 Gold at 90%';
   return 'Next: 🥈 Silver at 70%';
 }
 
-// ---------- gentle hints while placing ----------
+// ---------- hints ----------
 
 /** One short, live hint about the board as it is now, or null when there's nothing to point out. */
 export function liveHint(b: Board): string | null {
   const s = score(b);
-  const idleFlower = b.some((t, i) => t === 'flower' && !s.working.has(i));
+  const chewed = b.some((t, i) => t === 'flower' && eaten(b, i));
+  const idleFlower = b.some((t, i) => t === 'flower' && !eaten(b, i) && !s.working.has(i));
   const lonelyHive = [...s.perHive.values()].some(v => v === 0);
-  const dryPond = b.some((t, i) => t === 'pond' && !NEIGHBOURS[i].some(n => b[n] === 'flower' && s.working.has(n)));
+  if (chewed) return '🐛 A bug is eating a flower. Move it away from the bug.';
   if (lonelyHive) return 'A hive has no flowers next to it yet.';
   if (idleFlower) return 'A flower isn\'t touching any hive, so it makes nothing.';
-  if (dryPond && b.includes('flower')) return 'Ponds only help working flowers right next to them.';
   return null;
+}
+
+/** After submitting: the one thing most worth trying next time. */
+export function afterHint(b: Board, pct: number): string {
+  if (pct >= 100) return 'Come back tomorrow for a new garden.';
+  const s = score(b);
+  const chewed = b.filter((t, i) => t === 'flower' && eaten(b, i)).length;
+  const idle = b.filter((t, i) => t === 'flower' && !eaten(b, i) && !s.working.has(i)).length;
+  const dryPond = b.some((t, i) => t === 'pond' && !NEIGHBOURS[i].some(n => s.working.has(n)));
+  const double = b.some((t, i) => t === 'flower' && NEIGHBOURS[i].filter(n => b[n] === 'hive').length >= 2);
+  if (chewed) return `${chewed} flower${chewed > 1 ? 's were' : ' was'} next to a bug. Keep flowers away from bugs.`;
+  if (idle) return `${idle} flower${idle > 1 ? 's' : ''} didn't touch a hive. Every flower can help.`;
+  if (dryPond) return 'Your pond wasn\'t next to a working flower. Put it where it doubles the most.';
+  if (!double) return 'A flower between two hives makes honey for both.';
+  return 'Try your pond in a different spot: it doubles every flower it touches.';
 }

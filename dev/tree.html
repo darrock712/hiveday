@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Hiveday: tree stages (dev)</title>
+<style>
+  body { margin: 0; padding: 16px; background: #fff6dc; font-family: system-ui, sans-serif; }
+  .grid { display: grid; grid-template-columns: repeat(3, 200px); gap: 12px; }
+  figure { margin: 0; text-align: center; }
+</style>
+</head>
+<body>
+<div class="grid" id="g"></div>
+<script type="module">
+  import '/src/ui/style.css';
+  import { treeSvg } from '/src/ui/tree.ts';
+  import { STAGES, BLOSSOMS } from '/src/meta.ts';
+  document.getElementById('g').innerHTML = STAGES.map((s, i) =>
+    `<figure>${treeSvg({ index: i, progress: 0.6, colour: BLOSSOMS[i === 5 ? 3 : 0].colour, showNext: true })}<figcaption>${i + 1}. ${s.name} (${s.from}+ drops)</figcaption></figure>`).join('');
+</script>
+</body>
+</html>

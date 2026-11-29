@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type Board, CELLS, NEIGHBOURS, emptyBoard, medalFor, percentOfBest, remaining, score } from '../src/garden.ts';
+import { type Board, CELLS, NEIGHBOURS, decode, emptyBoard, encode, medalFor, percentOfBest, remaining, score } from '../src/garden.ts';
 import { checkQuality, makeBoard, makePuzzle, puzzleNumber } from '../src/generate.ts';
 import { bestFlowers, obvious, solve } from '../src/solver.ts';
 
@@ -15,12 +15,12 @@ describe('board', () => {
 
 describe('score', () => {
   it('a flower touching a hive makes 1 honey', () => {
-    const b: Board = emptyBoard({ rocks: [] });
+    const b: Board = emptyBoard({ rocks: [], bugs: [] });
     b[centre] = 'hive'; b[n0] = 'flower';
     expect(score(b).honey).toBe(1);
   });
   it('a flower touching two hives makes 1 for each', () => {
-    const b: Board = emptyBoard({ rocks: [] });
+    const b: Board = emptyBoard({ rocks: [], bugs: [] });
     b[n0] = 'hive'; b[n1] = 'hive';
     // a cell touching both n0 and n1
     const both = NEIGHBOURS[n0].find(c => NEIGHBOURS[n1].includes(c) && c !== centre)!;
@@ -28,22 +28,36 @@ describe('score', () => {
     expect(score(b).honey).toBe(2);
   });
   it('a pond doubles the flowers it touches', () => {
-    const b: Board = emptyBoard({ rocks: [] });
+    const b: Board = emptyBoard({ rocks: [], bugs: [] });
     b[centre] = 'hive'; b[n0] = 'flower';
     const pondSpot = NEIGHBOURS[n0].find(c => c !== centre)!;
     b[pondSpot] = 'pond';
     expect(score(b).honey).toBe(2);
   });
   it('flowers away from hives make nothing and are not working', () => {
-    const b: Board = emptyBoard({ rocks: [] });
+    const b: Board = emptyBoard({ rocks: [], bugs: [] });
     b[centre] = 'hive'; b[0] = 'flower';
     const s = score(b);
     expect(s.honey).toBe(0);
     expect(s.working.has(0)).toBe(false);
     expect(s.perHive.get(centre)).toBe(0);
   });
+  it('a flower next to a bug makes nothing, even next to a hive', () => {
+    const b: Board = emptyBoard({ rocks: [], bugs: [n1] });
+    b[centre] = 'hive';
+    const both = NEIGHBOURS[centre].find(c => NEIGHBOURS[n1].includes(c))!;
+    b[both] = 'flower';
+    expect(score(b).honey).toBe(0);
+    expect(score(b).working.has(both)).toBe(false);
+  });
+  it('encodes and decodes a board', () => {
+    const b: Board = emptyBoard({ rocks: [3], bugs: [n1] });
+    b[centre] = 'hive'; b[n0] = 'flower'; b[n2] = 'pond';
+    expect(decode(encode(b))).toEqual(b);
+    expect(encode(b)).toHaveLength(37);
+  });
   it('counts what is left in the tray', () => {
-    const b: Board = emptyBoard({ rocks: [5] });
+    const b: Board = emptyBoard({ rocks: [5], bugs: [] });
     b[centre] = 'hive'; b[n2] = 'flower';
     expect(remaining({ tray: { hive: 2, flower: 5, pond: 1 } }, b)).toEqual({ hive: 1, flower: 4, pond: 1 });
   });
@@ -55,7 +69,7 @@ describe('score', () => {
 });
 
 /** Tries every placement of hives and ponds AND flowers: slow, so only for tiny trays. */
-function bruteForce(p: { rocks: number[]; tray: { hive: number; flower: number; pond: number } }): number {
+function bruteForce(p: { rocks: number[]; bugs: number[]; tray: { hive: number; flower: number; pond: number } }): number {
   const base = emptyBoard(p);
   const free = base.map((t, i) => (t === null ? i : -1)).filter(i => i >= 0);
   let top = 0;
@@ -79,7 +93,10 @@ describe('solver', () => {
     const ring = new Set([centre, ...NEIGHBOURS[centre], ...NEIGHBOURS[n0]]);
     const rocks = CELLS.map((_, i) => i).filter(i => !ring.has(i));
     for (const tray of [{ hive: 1, pond: 1, flower: 3 }, { hive: 2, pond: 0, flower: 3 }, { hive: 2, pond: 1, flower: 2 }]) {
-      expect(solve({ rocks, tray }).honey).toBe(bruteForce({ rocks, tray }));
+      expect(solve({ rocks, bugs: [], tray }).honey).toBe(bruteForce({ rocks, bugs: [], tray }));
+      const bugs = [NEIGHBOURS[n0].find(c => !NEIGHBOURS[centre].includes(c) && c !== centre && ring.has(c))!];
+      const rocks2 = rocks.filter(r => !bugs.includes(r));
+      expect(solve({ rocks: rocks2, bugs, tray }).honey).toBe(bruteForce({ rocks: rocks2, bugs, tray }));
     }
   }, 60000);
   it('its board places every tile and scores what it says', () => {
@@ -93,7 +110,7 @@ describe('solver', () => {
     expect(solve(p).honey).toBeGreaterThanOrEqual(obvious(p).honey);
   }, 60000);
   it('bestFlowers picks the highest-value cells', () => {
-    const b: Board = emptyBoard({ rocks: [] });
+    const b: Board = emptyBoard({ rocks: [], bugs: [] });
     b[centre] = 'hive';
     expect(bestFlowers(b, 6).honey).toBe(6);
     expect(bestFlowers(b, 8).honey).toBe(6);
@@ -112,5 +129,7 @@ describe('generator', () => {
     const p = makePuzzle('2026-12-01');
     expect(checkQuality(p).ok).toBe(true);
     expect(p.best).toBe(solve(p).honey);
+    expect(score(decode(p.layout)).honey).toBe(p.best);
+    for (const g of p.bugs) expect(decode(p.layout)[g]).toBe('bug');
   }, 60000);
 });
