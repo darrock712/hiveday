@@ -136,7 +136,7 @@ describe('generator', () => {
     expect(makeBoard('sun', true).bugs.length).toBeGreaterThanOrEqual(3);
   });
   it('numbers puzzles from launch day', () => {
-    expect(puzzleNumber('2026-12-01')).toBe(1);
+    expect(puzzleNumber('2026-11-29')).toBe(1);
   });
   it('a daily puzzle passes the quality check and stores the true best', () => {
     const p = makePuzzle('2026-12-01');

@@ -5,7 +5,7 @@ import { isBugSunday } from './puzzles.ts';
 
 export { isBugSunday };
 
-export const LAUNCH_DATE = '2026-12-01'; // puzzle #1
+export const LAUNCH_DATE = '2026-11-29'; // puzzle #1
 
 /** Small fast seeded RNG (mulberry32) from a string (FNV-1a hash). */
 export function rngFrom(seed: string): () => number {
