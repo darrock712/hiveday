@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Hiveday Garden (prototype)</title>
+<style>
+  /* Throwaway prototype: one fixed day, no polish. */
+  :root { --honey:#f2b33d; --ink:#3a2408; --cream:#fff6dc; --wax:#f9dc93; --dark:#2b1a05; --hex:36px; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100dvh; background:var(--honey); color:var(--ink);
+    font-family: ui-rounded, 'Fredoka', system-ui, sans-serif; }
+  #app { max-width:420px; margin:0 auto; padding:12px 14px 30px; text-align:center; }
+  h1 { margin:4px 0 0; font-size:1.9rem; }
+  .rule { margin:6px 0 10px; font-size:1.05rem; }
+  .rule b { white-space:nowrap; }
+  .top { display:flex; justify-content:space-between; align-items:center; font-weight:600; margin:0 4px 6px; }
+  .honey { font-size:1.5rem; }
+  .board { position:relative; margin:4px auto 10px; }
+  .cell { position:absolute; width:calc(var(--hex)*1.732); height:calc(var(--hex)*2);
+    clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);
+    background:var(--wax); display:flex; align-items:center; justify-content:center;
+    font-size:1.6rem; border:none; padding:0; cursor:pointer; transition:transform .12s, background .12s; }
+  .cell.empty:hover { background:#fff1c7; }
+  .cell.ghost { opacity:.55; }
+  .cell.flower { background:var(--cream); }
+  .cell.flower.working { background:#fff; box-shadow: inset 0 0 0 4px #7cc46b; }
+  .cell.hive { background:var(--dark); color:var(--cream); flex-direction:column; font-size:1.3rem; }
+  .cell.pond { background:#bfe0f5; }
+  .cell.lonely { filter: grayscale(.6); }
+  .drops { font-size:.6rem; letter-spacing:-1px; line-height:1; min-height:.7rem; }
+  .pop { position:absolute; pointer-events:none; font-weight:700; color:var(--dark);
+    animation: up 1s ease-out forwards; font-size:1rem; }
+  @keyframes up { from { opacity:1; transform:translateY(0); } to { opacity:0; transform:translateY(-26px); } }
+  .day { margin:4px 0 8px; font-weight:600; }
+  .choices { display:flex; justify-content:center; gap:12px; }
+  .tile { width:110px; padding:10px 6px; border-radius:14px; border:2px solid var(--dark); background:var(--cream);
+    box-shadow:0 4px 0 var(--dark); font:inherit; font-weight:600; cursor:pointer; }
+  .tile .i { display:block; font-size:2rem; }
+  .tile.on { background:var(--dark); color:var(--cream); }
+  .tile small { display:block; font-weight:400; font-size:.75rem; margin-top:2px; }
+  .actions { margin-top:16px; display:flex; justify-content:center; gap:10px; }
+  .btn { padding:8px 16px; border-radius:10px; border:2px solid var(--dark); background:var(--cream); font:inherit; font-weight:600; box-shadow:0 3px 0 var(--dark); cursor:pointer; }
+  .btn:disabled { opacity:.45; cursor:default; }
+  .strip { display:flex; justify-content:center; gap:3px; margin:0 0 8px; }
+  .strip i { width:20px; height:8px; border-radius:4px; background:var(--cream); opacity:.6; }
+  .strip i.done { background:var(--dark); opacity:.8; }
+  .strip i.now { background:var(--dark); opacity:1; outline:2px solid var(--cream); }
+  .end { background:var(--cream); border:3px solid var(--dark); border-radius:16px; padding:14px; margin-top:12px; box-shadow:0 5px 0 var(--dark); }
+  .end pre { font-size:1.05rem; line-height:1.15; margin:8px 0; font-family:inherit; }
+  .note { font-size:.8rem; opacity:.75; margin-top:14px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+// ---------- rules ----------
+// Every flower touching a hive makes 1 honey for that hive, every evening.
+// A flower touching a pond makes 2 instead. Hives and ponds make nothing on their own.
+const DAYS = 12;
+const DIRS = [[1,0],[1,-1],[0,-1],[-1,0],[-1,1],[0,1]];
+const CELLS = [];
+for (let q = -2; q <= 2; q++) for (let r = -2; r <= 2; r++) if (Math.abs(q + r) <= 2) CELLS.push(q + ',' + r);
+
+// Today's tiles: the same for everyone. Each day you pick 1 of 2.
+const T = { flower: { i: '🌼', name: 'Flower', tip: 'feeds touching hives' },
+            hive:   { i: '🐝', name: 'Hive', tip: 'collects from touching flowers' },
+            pond:   { i: '💧', name: 'Pond', tip: 'touching flowers make ×2' } };
+const OFFERS = [
+  ['hive','flower'], ['flower','flower'], ['flower','hive'], ['hive','pond'],
+  ['flower','flower'], ['pond','flower'], ['flower','hive'], ['flower','flower'],
+  ['hive','flower'], ['flower','pond'], ['flower','flower'], ['flower','hive'],
+];
+
+const nb = k => { const [q,r] = k.split(',').map(Number); return DIRS.map(([dq,dr]) => (q+dq)+','+(r+dr)).filter(x => CELLS.includes(x)); };
+
+function honeyPerHive(board) {
+  const out = {};
+  for (const k of CELLS) if (board[k] === 'hive') {
+    out[k] = nb(k).filter(n => board[n] === 'flower')
+      .reduce((t, f) => t + (nb(f).some(x => board[x] === 'pond') ? 2 : 1), 0);
+  }
+  return out;
+}
+
+// ---------- state ----------
+let history = []; // [{cell, tile}]
+let choice = null;
+let pops = [];
+
+function replay() {
+  const board = {}; let honey = 0;
+  history.forEach(h => { board[h.cell] = h.tile; honey += Object.values(honeyPerHive(board)).reduce((a,b)=>a+b,0); });
+  return { board, honey };
+}
+
+// ---------- view ----------
+const app = document.getElementById('app');
+function pos(k) { const [q,r] = k.split(',').map(Number); const s = 36;
+  return { x: s*1.732*(q + r/2) + s*1.732*2.5 - s*0.866, y: s*1.5*r + s*1.5*2 + 4 }; }
+
+function render() {
+  const { board, honey } = replay();
+  const day = history.length;
+  const over = day >= DAYS;
+  const per = honeyPerHive(board);
+  const working = new Set(); for (const k in per) nb(k).forEach(n => { if (board[n] === 'flower') working.add(n); });
+  const offer = over ? null : OFFERS[day];
+
+  const w = 36*1.732*5, h = 36*1.5*4 + 36*2 + 8;
+  const cells = CELLS.map(k => {
+    const p = pos(k); const t = board[k];
+    const cls = t ? `${t} ${t==='flower' && working.has(k) ? 'working' : ''} ${t==='hive' && !per[k] ? 'lonely' : ''}` : 'empty';
+    const inner = t === 'hive' ? `🐝<span class="drops">${'🍯'.repeat(Math.min(per[k], 6))}</span>` : t ? T[t].i : '';
+    return `<button class="cell ${cls}" data-cell="${k}" style="left:${p.x}px;top:${p.y}px" ${t || over ? 'disabled' : ''}>${inner}</button>`;
+  }).join('');
+
+  app.innerHTML = `
+    <h1>Hiveday Garden</h1>
+    <p class="rule">🌼 Every flower touching a 🐝 hive<br><b>makes 1 honey a day.</b></p>
+    <div class="strip">${Array.from({length:DAYS}, (_,i) => `<i class="${i<day?'done':i===day?'now':''}"></i>`).join('')}</div>
+    <div class="top"><span>${over ? 'Season over' : `Day ${day+1} of ${DAYS}`}</span><span class="honey">🍯 ${honey}</span></div>
+    <div class="board" style="width:${w}px;height:${h}px">${cells}
+      ${pops.map(p => `<span class="pop" style="left:${p.x}px;top:${p.y}px">+${p.n}</span>`).join('')}</div>
+    ${offer ? `
+      <p class="day">${choice ? 'Now tap an empty cell' : 'Pick a tile'}</p>
+      <div class="choices">${offer.map((t, i) => `<button class="tile ${choice && choice.i===i ? 'on' : ''}" data-tile="${i}">
+        <span class="i">${T[t].i}</span>${T[t].name}<small>${T[t].tip}</small></button>`).join('')}</div>` : `
+      <div class="end"><b>${honey} honey</b> in ${DAYS} days
+        <pre>${shareBoard(board)}</pre>
+        <span class="note">Everyone gets the same tiles. Where would you put them?</span></div>`}
+    <div class="actions">
+      <button class="btn" data-act="undo" ${day ? '' : 'disabled'}>Undo</button>
+      <button class="btn" data-act="restart" ${day ? '' : 'disabled'}>Restart</button>
+    </div>
+    <p class="note">Prototype: one fixed day, no medals yet. Hives make honey every evening from the day they're placed, so early hives earn the most.</p>`;
+  pops = [];
+}
+
+function shareBoard(board) {
+  const rows = {};
+  for (const k of CELLS) { const r = +k.split(',')[1]; (rows[r] ??= []).push(k); }
+  return Object.keys(rows).sort((a,b)=>a-b).map(r => ' '.repeat(Math.abs(r)) + rows[r]
+    .sort((a,b) => +a.split(',')[0] - +b.split(',')[0])
+    .map(k => board[k] ? T[board[k]].i : '⬜').join('')).join('\n');
+}
+
+app.addEventListener('click', e => {
+  const tile = e.target.closest('[data-tile]');
+  if (tile) { const i = +tile.dataset.tile; choice = { i, t: OFFERS[history.length][i] }; render(); return; }
+  const cell = e.target.closest('[data-cell]');
+  if (cell && choice && !cell.disabled) {
+    history.push({ cell: cell.dataset.cell, tile: choice.t }); choice = null;
+    const { board } = replay(); const per = honeyPerHive(board);
+    for (const k in per) if (per[k]) { const p = pos(k); pops.push({ x: p.x + 40, y: p.y, n: per[k] }); }
+    render(); return;
+  }
+  const act = e.target.closest('[data-act]')?.dataset.act;
+  if (act === 'undo') { history.pop(); choice = null; render(); }
+  if (act === 'restart') { history = []; choice = null; render(); }
+});
+render();
+</script>
+</body>
+</html>
