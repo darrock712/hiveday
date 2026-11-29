@@ -1,6 +1,6 @@
-// Seeded puzzle generator. The same date always gives the same season.
-import { type Card, type Day, type Puzzle, type Weather, SEASON_DAYS } from './engine.ts';
-import { casual, greedy, solve } from './solver.ts';
+// Seeded puzzle generator. The same date always gives the same board and tray.
+import { type Puzzle, type Tray, CELLS } from './garden.ts';
+import { obvious, solve } from './solver.ts';
 
 export const LAUNCH_DATE = '2026-12-01'; // puzzle #1
 
@@ -18,98 +18,43 @@ export function rngFrom(seed: string): () => number {
   };
 }
 
-type Kind = Card['kind'];
-
-// Tuning knobs (balance pass changes these only).
+// Tuning knobs.
 export const TUNING = {
-  rainChance: 0.15,
-  bloomChance: 0.15,
-  maxRain: 2,
-  hatch: [2, 2, 3],
-  plant: [1, 1, 1, 2],
-  harvest: [2, 3, 3],
-  /** Card weights by day: queens early, harvests late. */
-  weight(kind: Kind, day: number): number {
-    switch (kind) {
-      case 'hatch': return 3;
-      case 'plant': return 3;
-      case 'queen': return day <= 4 ? 3 : day <= 7 ? 1 : 0;
-      case 'harvest': return day <= 3 ? 1 : day <= 7 ? 2 : 4;
-    }
-  },
-  maxGreedyRatio: 0.85,
-  /** A sensible casual player should land between these (silver range, not a free diamond). */
-  casualRange: [0.6, 0.92] as const,
+  rocks: [4, 8], // inclusive range
+  hives: [2, 3],
+  ponds: [1, 2],
+  flowers: [8, 12],
+  /** The obvious answer must leave room for a better one, but not be hopeless. */
+  obviousRange: [0.7, 0.96] as const,
 };
 
-function pick<T>(rng: () => number, list: readonly T[]): T {
-  return list[Math.floor(rng() * list.length)];
-}
+const between = (rng: () => number, [lo, hi]: number[]) => lo + Math.floor(rng() * (hi - lo + 1));
 
-function weighted(rng: () => number, kinds: Kind[], day: number): Kind {
-  const total = kinds.reduce((t, k) => t + TUNING.weight(k, day), 0);
-  let r = rng() * total;
-  for (const k of kinds) {
-    r -= TUNING.weight(k, day);
-    if (r < 0) return k;
-  }
-  return kinds[kinds.length - 1];
-}
-
-function makeCard(rng: () => number, kind: Kind): Card {
-  switch (kind) {
-    case 'hatch': return { kind, bees: pick(rng, TUNING.hatch) };
-    case 'plant': return { kind, flowers: pick(rng, TUNING.plant) };
-    case 'queen': return { kind };
-    case 'harvest': return { kind, mult: pick(rng, TUNING.harvest) };
-  }
-}
-
-export function makeSeason(seed: string): Day[] {
+export function makeBoard(seed: string): Pick<Puzzle, 'rocks' | 'tray'> {
   const rng = rngFrom(seed);
-  const days: Day[] = [];
-  let rains = 0;
-  for (let d = 0; d < SEASON_DAYS; d++) {
-    let weather: Weather = 'sun';
-    const r = rng();
-    if (d > 0 && r < TUNING.rainChance && rains < TUNING.maxRain) { weather = 'rain'; rains++; }
-    else if (d > 0 && r > 1 - TUNING.bloomChance) weather = 'bloom';
-
-    const pool: Kind[] = ['hatch', 'plant', 'queen', 'harvest'].filter(k => TUNING.weight(k as Kind, d) > 0) as Kind[];
-    const kinds: Kind[] = [];
-    while (kinds.length < 3) {
-      const k = weighted(rng, pool.filter(p => !kinds.includes(p)), d);
-      kinds.push(k);
-    }
-    days.push({ weather, cards: kinds.map(k => makeCard(rng, k)) as Day['cards'] });
+  const ids = CELLS.map((_, i) => i);
+  const rocks: number[] = [];
+  const nRocks = between(rng, TUNING.rocks);
+  while (rocks.length < nRocks) {
+    const c = ids[Math.floor(rng() * ids.length)];
+    if (!rocks.includes(c)) rocks.push(c);
   }
-  return days;
-}
-
-export interface Quality {
-  ok: boolean;
-  best: number;
-  greedy: number;
-  greedyRatio: number;
-  casualRatio: number;
-  hasBloom: boolean;
-  queenMatters: boolean;
-}
-
-/** Reject seasons that are too easy or where the interesting cards don't matter. */
-export function checkQuality(days: Day[]): Quality {
-  const best = solve(days).honey;
-  const g = greedy(days).honey;
-  const noQueen = solve(days, (d, c) => days[d].cards[c].kind !== 'queen').honey;
-  const hasBloom = days.some(d => d.weather === 'bloom');
-  const greedyRatio = g / best;
-  const casualRatio = casual(days).honey / best;
-  const [lo, hi] = TUNING.casualRange;
-  const queenMatters = noQueen < best;
-  return {
-    ok: greedyRatio <= TUNING.maxGreedyRatio && casualRatio >= lo && casualRatio <= hi && hasBloom && queenMatters,
-    best, greedy: g, greedyRatio, casualRatio, hasBloom, queenMatters,
+  const tray: Tray = {
+    hive: between(rng, TUNING.hives),
+    pond: between(rng, TUNING.ponds),
+    flower: between(rng, TUNING.flowers),
   };
+  return { rocks: rocks.sort((a, b) => a - b), tray };
+}
+
+export interface Quality { ok: boolean; best: number; obvious: number; ratio: number }
+
+export function checkQuality(p: Pick<Puzzle, 'rocks' | 'tray'>): Quality {
+  const best = solve(p).honey;
+  const ob = obvious(p).honey;
+  const ratio = best > 0 ? ob / best : 1;
+  const [lo, hi] = TUNING.obviousRange;
+  return { ok: best > 0 && ratio >= lo && ratio <= hi, best, obvious: ob, ratio };
 }
 
 export function puzzleNumber(date: string): number {
@@ -117,12 +62,12 @@ export function puzzleNumber(date: string): number {
   return Math.round(ms / 86400000) + 1;
 }
 
-/** Make the puzzle for a date, rerolling the seed until it passes the quality check. */
-export function makePuzzle(date: string): Puzzle & { attempts: number } {
-  for (let attempt = 0; attempt < 200; attempt++) {
-    const days = makeSeason(`hiveday:${date}:${attempt}`);
-    const q = checkQuality(days);
-    if (q.ok) return { number: puzzleNumber(date), date, days, best: q.best, attempts: attempt + 1 };
+/** The puzzle for a date, rerolling the seed until the obvious answer can be beaten. */
+export function makePuzzle(date: string): Puzzle & { attempts: number; obvious: number } {
+  for (let attempt = 0; attempt < 300; attempt++) {
+    const p = makeBoard(`hiveday-garden:${date}:${attempt}`);
+    const q = checkQuality(p);
+    if (q.ok) return { number: puzzleNumber(date), date, ...p, best: q.best, attempts: attempt + 1, obvious: q.obvious };
   }
-  throw new Error(`no good season found for ${date}`);
+  throw new Error(`no good puzzle found for ${date}`);
 }

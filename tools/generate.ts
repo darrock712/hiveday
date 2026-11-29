@@ -12,7 +12,7 @@ for (let i = 0; i < count; i++) {
   const d = new Date(`${start}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + i);
   const date = d.toISOString().slice(0, 10);
-  const { attempts, ...puzzle } = makePuzzle(date);
+  const { attempts, obvious: _obvious, ...puzzle } = makePuzzle(date);
   rerolls += attempts - 1;
   writeFileSync(`puzzles/${date}.json`, JSON.stringify(puzzle) + '\n');
 }

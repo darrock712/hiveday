@@ -1,5 +1,5 @@
-// Things that last between days: streaks, the meadow, first-play hints. Pure functions.
-import { type Day, type Medal, type State, BEES_PER_FLOWER, medalFor, percentOfBest } from './engine.ts';
+// Things that last between days: streaks and the garden you grow. Pure functions.
+import { type Board, type Medal, NEIGHBOURS, score } from './garden.ts';
 
 export function addDays(date: string, n: number): string {
   const d = new Date(`${date}T00:00:00Z`);
@@ -7,10 +7,7 @@ export function addDays(date: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/**
- * Days in a row with a submitted puzzle. The streak stays alive until a whole day is missed,
- * so it still counts from yesterday when today isn't played yet.
- */
+/** Days in a row with a submitted puzzle. Stays alive until a whole day is missed. */
 export function streak(played: Iterable<string>, today: string): number {
   const set = new Set(played);
   let day = set.has(today) ? today : addDays(today, -1);
@@ -19,92 +16,60 @@ export function streak(played: Iterable<string>, today: string): number {
   return n;
 }
 
-export interface MeadowFlower { date: string; number: number; pct: number; medal: Medal }
+// ---------- the garden you collect ----------
 
-/** One flower per submitted day, oldest first. Every submitted day grows one, even a bad one. */
-export function meadow(results: { date: string; number: number; honey: number; best: number }[]): MeadowFlower[] {
-  return results
-    .map(r => { const pct = percentOfBest(r.honey, r.best); return { date: r.date, number: r.number, pct, medal: medalFor(pct) }; })
-    .sort((a, b) => a.date.localeCompare(b.date));
+/** Plants earned for a day. Better days grow the garden faster; every day grows something. */
+export const PLANTS_FOR: Record<Medal, number> = { bronze: 1, silver: 2, gold: 3, diamond: 5 };
+
+export interface GardenLevel { name: string; from: number; size: number; plants: string[] }
+
+/** Garden sizes. Each one is a bigger plot with new kinds of plants. */
+export const LEVELS: GardenLevel[] = [
+  { name: 'Flower pot', from: 0, size: 4, plants: ['🌱', '🌼'] },
+  { name: 'Window box', from: 5, size: 9, plants: ['🌼', '🌷'] },
+  { name: 'Flower bed', from: 15, size: 16, plants: ['🌼', '🌷', '🌻'] },
+  { name: 'Cottage garden', from: 35, size: 30, plants: ['🌼', '🌷', '🌻', '🌹', '🪻'] },
+  { name: 'Wild meadow', from: 70, size: 48, plants: ['🌼', '🌷', '🌻', '🌹', '🪻', '🌺', '🍀'] },
+  { name: 'Royal orchard', from: 120, size: 70, plants: ['🌼', '🌷', '🌻', '🌹', '🪻', '🌺', '🍀', '🌳', '🍎'] },
+];
+
+export function levelFor(plants: number): { level: GardenLevel; next?: GardenLevel; index: number } {
+  let index = 0;
+  LEVELS.forEach((l, i) => { if (plants >= l.from) index = i; });
+  return { level: LEVELS[index], next: LEVELS[index + 1], index };
 }
 
-/**
- * A gentle suggestion for brand-new players on their first days: feed sleeping bees,
- * get a queen early, otherwise grow. Returns the card index, or null if nothing fits.
- */
-export function hint(s: State, day: Day): number | null {
-  const morningBees = s.bees + s.queens;
-  const find = (k: string) => day.cards.findIndex(c => c.kind === k);
-  const order = morningBees >= s.flowers * BEES_PER_FLOWER ? ['plant', 'queen', 'hatch'] : ['queen', 'hatch', 'plant'];
-  for (const k of order) { const i = find(k); if (i >= 0) return i; }
-  return null;
+export function totalPlants(medals: Medal[]): number {
+  return medals.reduce((t, m) => t + PLANTS_FOR[m], 0);
 }
 
-export function hintReason(kind: string): string {
-  switch (kind) {
-    case 'plant': return 'Your flowers are full: plant more so new bees can work.';
-    case 'queen': return 'A queen early keeps adding bees all season.';
-    case 'hatch': return 'You have room on your flowers: hatch more bees.';
-    default: return '';
+/** The garden as a list of plants to draw, oldest first. Deterministic so it looks the same every visit. */
+export function gardenPlants(plants: number): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < plants; i++) {
+    const { level } = levelFor(i);
+    out.push(level.plants[(i * 7 + 3) % level.plants.length]);
   }
+  return out;
 }
 
-export interface Review { why: string; tip: string }
-
-/**
- * Explains a finished run in plain words: the biggest thing that cost honey, and one thing to try tomorrow.
- * Checks the most costly mistakes first.
- */
-export function review(days: Day[], picks: number[], pct: number): Review {
-  const kinds = picks.map((c, i) => days[i].cards[c].kind);
-  let s = { bees: 3, flowers: 1, queens: 0 };
-  let sleptBeeDays = 0;
-  let beeDays = 0;
-  let peakSleeping = 0;
-  let rainLoss = 0; // honey a rained-out Harvest would have made on a sunny day
-  picks.forEach((c, i) => {
-    const card = days[i].cards[c];
-    s = { ...s, bees: s.bees + s.queens };
-    if (card.kind === 'hatch') s.bees += card.bees;
-    if (card.kind === 'plant') s.flowers += card.flowers;
-    if (card.kind === 'queen') s.queens += 1;
-    const sleeping = Math.max(0, s.bees - s.flowers * BEES_PER_FLOWER);
-    sleptBeeDays += sleeping;
-    beeDays += s.bees;
-    peakSleeping = Math.max(peakSleeping, sleeping);
-    if (card.kind === 'harvest' && days[i].weather === 'rain') rainLoss += (s.bees - sleeping) * card.mult;
-  });
-
-  const rainedHarvest = picks.findIndex((_, i) => kinds[i] === 'harvest' && days[i].weather === 'rain');
-  const queenOfferedEarly = days.slice(0, 4).some(d => d.cards.some(c => c.kind === 'queen'));
-  const bloomHarvest = picks.some((_, i) => kinds[i] === 'harvest' && days[i].weather === 'bloom');
-  const bloomWithHarvest = days.some(d => d.weather === 'bloom' && d.cards.some(c => c.kind === 'harvest'));
-
-  if (pct >= 100) return { why: 'You found the best hive there is.', tip: 'Come back tomorrow for a new season.' };
-  // Blame whichever mistake cost more honey: a rained-out Harvest or sleeping bees.
-  if (rainedHarvest >= 0 && rainLoss >= sleptBeeDays) {
-    return { why: `Your Harvest on day ${rainedHarvest + 1} was rained out: no honey that day.`, tip: 'Save Harvest for a sunny or 🌸 Bloom day.' };
-  }
-  if (beeDays > 0 && sleptBeeDays / beeDays >= 0.25) {
-    return { why: `Up to ${peakSleeping} bees were sleeping with no flower to work on.`, tip: 'Plant flowers as your hive grows, so every bee can work.' };
-  }
-  if (!kinds.includes('harvest')) {
-    return { why: 'You never used a Harvest.', tip: 'Grow early, then Harvest near the end when your hive is big.' };
-  }
-  if (queenOfferedEarly && !kinds.slice(0, 4).includes('queen')) {
-    return { why: 'You skipped the early 👑 Queen.', tip: 'Take a Queen early: she adds a bee every morning all season.' };
-  }
-  if (bloomWithHarvest && !bloomHarvest) {
-    return { why: 'You missed a 🌸 Bloom Harvest.', tip: 'A Harvest on a Bloom day makes ×6 honey.' };
-  }
-  if (pct >= 90) return { why: 'So close to the best hive!', tip: 'Try moving your Harvests a day or two.' };
-  return { why: 'Your hive grew, but late.', tip: 'Grow harder in the first half, then Harvest in the second.' };
-}
-
-/** The next medal to aim for, as a short goal line. */
 export function nextGoal(pct: number): string {
-  if (pct >= 100) return 'You beat the beekeeper!';
+  if (pct >= 100) return 'You found the perfect garden!';
   if (pct >= 90) return 'Next: 💎 Diamond at 100%';
   if (pct >= 70) return 'Next: 🥇 Gold at 90%';
   return 'Next: 🥈 Silver at 70%';
+}
+
+// ---------- gentle hints while placing ----------
+
+/** One short, live hint about the board as it is now, or null when there's nothing to point out. */
+export function liveHint(b: Board): string | null {
+  const s = score(b);
+  const idleFlower = b.some((t, i) => t === 'flower' && !s.working.has(i));
+  const lonelyHive = [...s.perHive.values()].some(v => v === 0);
+  const dryPond = b.some((t, i) => t === 'pond' && !NEIGHBOURS[i].some(n => b[n] === 'flower' && s.working.has(n)));
+  if (lonelyHive) return 'A hive has no flowers next to it yet.';
+  if (idleFlower) return 'A flower isn\'t touching any hive, so it makes nothing.';
+  if (dryPond && b.includes('flower')) return 'Ponds only help working flowers right next to them.';
+  return null;
 }
