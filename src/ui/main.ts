@@ -2,7 +2,7 @@ import '@fontsource/pixelify-sans/400.css';
 import '@fontsource/pixelify-sans/600.css';
 import './style.css';
 import {
-  type Board, type Medal, type Puzzle, type Tile, CELLS, TILES,
+  type Board, type Medal, type Puzzle, type Tile, CELLS, NEIGHBOURS, TILES,
   decode, eaten, emptyBoard, isFixed, medalFor, percentOfBest, remaining, score,
 } from '../garden.ts';
 import { dayName, isBugSunday, localDate, neighbours, pickDate } from '../puzzles.ts';
@@ -103,40 +103,59 @@ function boardHtml(b: Board, locked: boolean, s = hexSize()): string {
   const w = Math.sqrt(3) * s;
   const sc = score(b);
   const pad = 4;
+  const centre = (i: number) => { const [q, r] = CELLS[i]; return [pad + w * (q + r / 2) + w * 3.5, pad + s + 1.5 * s * (r + 3)] as const; };
   const hex = (cx: number, cy: number, r: number) => [0, 1, 2, 3, 4, 5]
     .map(k => { const a = Math.PI / 180 * (60 * k - 90); return `${(cx + r * Math.cos(a)).toFixed(1)},${(cy + r * Math.sin(a)).toFixed(1)}`; }).join(' ');
-  const cells = CELLS.map(([q, r], i) => {
-    const cx = pad + w * (q + r / 2) + w * 3.5;
-    const cy = pad + s + 1.5 * s * (r + 3);
+  const nearBug = (i: number) => NEIGHBOURS[i].some(n => b[n] === 'bug');
+  const fs = (k: number) => (s * k).toFixed(1);
+
+  const cells = CELLS.map((_, i) => {
+    const [cx, cy] = centre(i);
     const t = b[i];
-    let cls = 'empty';
+    let cls = nearBug(i) && t === null ? 'empty danger' : 'empty';
     let sprite = '';
-    let label = 'Empty cell';
+    let label = nearBug(i) && t === null ? 'Empty cell next to a bug' : 'Empty cell';
     let extra = '';
     if (t === 'rock') { cls = 'rock'; sprite = 'rock'; label = 'Rock'; }
     else if (t === 'bug') { cls = 'bug'; sprite = 'bug'; label = 'Bug: flowers next to it make nothing'; }
     else if (t === 'hive') {
-      const h = sc.perHive.get(i) ?? 0;
-      cls = `hive ${h ? '' : 'lonely'}`;
+      const n = sc.perHive.get(i) ?? 0;
+      cls = `hive ${n >= 3 ? 'full' : n ? '' : 'lonely'}`;
       sprite = 'hive';
-      label = `Hive making ${h} honey`;
-      if (h) extra = `<text class="made" x="${cx.toFixed(1)}" y="${(cy + s * 0.78).toFixed(1)}" text-anchor="middle" font-size="${(s * 0.5).toFixed(1)}">+${h}</text>`;
+      label = `Hive using ${n} of 3 flowers`;
+      // three slots under the hive, filled by the flowers feeding it
+      extra = [0, 1, 2].map(k => `<rect class="slot ${k < n ? 'on' : ''}" x="${(cx - s * 0.42 + k * s * 0.3).toFixed(1)}" y="${(cy + s * 0.52).toFixed(1)}" width="${fs(0.24)}" height="${fs(0.2)}"/>`).join('');
     } else if (t === 'flower') {
-      cls = `flower ${eaten(b, i) ? 'eaten' : sc.working.has(i) ? 'working' : 'idle'}`;
+      const st = sc.state.get(i)!;
+      const v = sc.value.get(i) ?? 0;
+      cls = `flower ${st}`;
       sprite = 'flower';
-      label = eaten(b, i) ? 'Flower being eaten by a bug' : sc.working.has(i) ? 'Working flower' : 'Flower not touching a hive';
-    } else if (t === 'pond') { cls = 'pond'; sprite = 'pond'; label = 'Pond'; }
-    const size = s * 1.25;
+      label = st === 'working' ? `Flower making ${v} honey` : st === 'eaten' ? 'Flower eaten by a bug: 0 honey'
+        : st === 'full' ? 'Flower next to full hives: 0 honey' : 'Flower not next to a hive: 0 honey';
+      if (st !== 'idle') extra = `<text class="badge ${st}" x="${(cx + s * 0.5).toFixed(1)}" y="${(cy + s * 0.62).toFixed(1)}" text-anchor="middle" font-size="${fs(0.5)}">${st === 'working' ? `+${v}` : '0'}</text>`;
+    } else if (t === 'pond') { cls = 'pond'; sprite = 'pond'; label = 'Pond: flowers next to it are worth 2'; }
+    const size = s * 1.2;
     const fixed = locked || isFixed(t);
     return `<g class="cell ${cls}" data-cell="${i}" ${fixed ? 'data-locked="1"' : 'tabindex="0"'} role="button" aria-label="${label}">
       <title>${label}</title>
       <polygon class="tile" points="${hex(cx, cy, s - 1)}"/>
-      ${sprite ? `<svg x="${(cx - size / 2).toFixed(1)}" y="${(cy - size / 2 - (t === 'hive' ? s * 0.12 : 0)).toFixed(1)}" width="${size.toFixed(1)}" height="${size.toFixed(1)}" viewBox="0 0 16 16" shape-rendering="crispEdges">${spriteRects(sprite)}</svg>` : ''}
+      ${sprite ? `<svg x="${(cx - size / 2).toFixed(1)}" y="${(cy - size / 2 - (t === 'hive' || t === 'flower' ? s * 0.12 : 0)).toFixed(1)}" width="${size.toFixed(1)}" height="${size.toFixed(1)}" viewBox="0 0 16 16" shape-rendering="crispEdges">${spriteRects(sprite)}</svg>` : ''}
       ${extra}</g>`;
   }).join('');
+
+  // A short honey-coloured bridge across the edge between each flower and the hive it feeds.
+  const links = [...sc.feeds.entries()].map(([f, h]) => {
+    const [fx, fy] = centre(f);
+    const [hx, hy] = centre(h);
+    const at = (k: number) => `${(fx + (hx - fx) * k).toFixed(1)},${(fy + (hy - fy) * k).toFixed(1)}`;
+    const [x1, y1] = at(0.3).split(',');
+    const [x2, y2] = at(0.7).split(',');
+    return `<line class="link" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+  }).join('');
+
   const W = w * 7 + pad * 2;
   const H = s * 2 + 1.5 * s * 6 + pad * 2;
-  return `<svg class="board" width="${W.toFixed(0)}" height="${H.toFixed(0)}" viewBox="0 0 ${W.toFixed(1)} ${H.toFixed(1)}">${cells}</svg>`;
+  return `<svg class="board" width="${W.toFixed(0)}" height="${H.toFixed(0)}" viewBox="0 0 ${W.toFixed(1)} ${H.toFixed(1)}">${cells}<g class="links" aria-hidden="true">${links}</g></svg>`;
 }
 
 /** Spoiler-free, like Wordle: how well you did and how your tree is doing, never your layout. */
@@ -224,8 +243,8 @@ function render() {
 
   <main>
     <ol class="rules">
-      <li>${icon('flower', 20)} Flowers next to a ${icon('hive', 20)} hive make honey.</li>
-      <li>${icon('pond', 20)} Ponds double the flowers next to them.</li>
+      <li>${icon('flower', 20)} Flowers next to a ${icon('hive', 20)} hive make honey. A hive fits 3.</li>
+      <li>${icon('pond', 20)} Flowers next to a pond are worth 2.</li>
       <li>${icon('bug', 20)} Bugs eat the flowers next to them.</li>
     </ol>
     <div class="score-line"><span class="honey">🍯 ${sc.honey}</span>${locked ? `<span class="medal-chip">${MEDAL[medal].icon} ${pct}%</span>` : placedAny ? medalSoFar(pct) : ''}</div>
@@ -295,8 +314,9 @@ function render() {
     <div class="panel help" role="dialog" aria-label="How to play">
       <h2>${icon('bee', 28)} How to play</h2>
       <p>Place all of today's tiles on the honeycomb.</p>
-      <p>${icon('flower', 20)} Each flower next to a ${icon('hive', 20)} hive makes <b>1 honey</b>. Next to two hives? <b>2 honey.</b></p>
-      <p>${icon('pond', 20)} Flowers next to a pond make <b>double</b>.</p>
+      <p>${icon('flower', 20)} Each flower next to a ${icon('hive', 20)} hive makes <b>1 honey</b>.</p>
+      <p>${icon('hive', 20)} A hive uses up to <b>3 flowers</b>, and each flower feeds only <b>one</b> hive. The game links them for you.</p>
+      <p>${icon('pond', 20)} Flowers next to a pond are worth <b>2</b>.</p>
       <p>${icon('bug', 20)} Bugs and ${icon('rock', 20)} rocks come with the board. Flowers next to a bug make <b>nothing</b>. Sundays have extra bugs.</p>
       <p>Move tiles as much as you like, then submit once. Everyone gets the same board!</p>
       <p class="small">Every day you play waters your tree 🌳. Better days water it more.</p>

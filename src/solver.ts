@@ -1,7 +1,7 @@
-// Exact solver. Once hives and ponds are placed, each free cell's flower value is fixed,
-// so the best flowers are simply the highest-value cells. That means we only need to try
-// every spot for the hives and ponds, which is fast enough to run offline for each puzzle.
-import { type Board, type Puzzle, CELLS, NEIGHBOURS, emptyBoard, flowerValue } from './garden.ts';
+// Exact solver. Once hives and ponds are placed, each free cell's flower worth is fixed, and the best
+// flowers are the most valuable cells that the hives still have room for (see bestFlowers).
+// So we only need to try every spot for the hives and ponds, which runs offline for each puzzle.
+import { type Board, type Puzzle, CELLS, NEIGHBOURS, emptyBoard, feed, flowerValue } from './garden.ts';
 
 export interface Solution { honey: number; board: Board }
 
@@ -14,13 +14,28 @@ function* combos(items: number[], k: number, start = 0, picked: number[] = []): 
   }
 }
 
-/** Best honey from adding `count` flowers to the free cells of a board (top values). */
+/**
+ * Best honey from adding `count` flowers to the free cells of a board, given its hives and ponds.
+ * Tries the most valuable cells first and keeps a cell only if a hive still has room for it
+ * (handing flowers between hives when that makes room). Exact, because a cell's worth doesn't
+ * depend on which hive uses it. Leftover flowers go on any free cells; they make nothing.
+ */
 export function bestFlowers(b: Board, count: number): { honey: number; cells: number[] } {
-  const scored: [number, number][] = [];
-  b.forEach((t, i) => { if (t === null) scored.push([flowerValue(b, i), i]); });
-  scored.sort((a, z) => z[0] - a[0]);
-  const top = scored.slice(0, count);
-  return { honey: top.reduce((t, [v]) => t + v, 0), cells: top.map(([, i]) => i) };
+  const ranked: [number, number][] = [];
+  b.forEach((t, i) => { if (t === null) { const val = flowerValue(b, i); if (val > 0) ranked.push([val, i]); } });
+  ranked.sort((a, z) => z[0] - a[0] || a[1] - z[1]);
+  const chosen: number[] = [];
+  let honey = 0;
+  const work = [...b];
+  for (const [val, i] of ranked) {
+    if (chosen.length >= count) break;
+    work[i] = 'flower';
+    const used = feed(work, [...chosen, i]);
+    if (used.size === chosen.length + 1) { chosen.push(i); honey += val; }
+    else work[i] = null;
+  }
+  for (let i = 0; i < b.length && chosen.length < count; i++) if (work[i] === null) { work[i] = 'flower'; chosen.push(i); }
+  return { honey, cells: chosen };
 }
 
 export function solve(p: Pick<Puzzle, 'rocks' | 'bugs' | 'tray'>): Solution {

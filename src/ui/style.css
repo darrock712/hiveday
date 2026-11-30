@@ -86,12 +86,19 @@ b { font-weight: 600; }
 .cell.rock .tile { fill: #93bd66; }
 .cell.bug .tile { fill: #d7ec9c; }
 .cell.hive .tile { fill: var(--honey); }
+.cell.hive.full .tile { fill: #ffd65e; stroke-width: 3.5; }
+.cell .slot { fill: var(--cream); stroke: var(--ink); stroke-width: 1.2; }
+.cell .slot.on { fill: var(--honey-deep); }
+.cell.empty.danger .tile { fill: #c9cf8a; }
 .cell.hive.lonely .tile { fill: #d9c7a0; }
 .cell.flower.working .tile { fill: #fff1a8; stroke-width: 3; }
-.cell.flower.idle svg { opacity: .5; }
+.cell.flower.idle svg, .cell.flower.full svg { opacity: .55; }
 .cell.flower.eaten .tile { fill: #f2b6a0; stroke: var(--bad); stroke-width: 3; }
 .cell.flower.eaten svg { opacity: .6; }
 .cell.pond .tile { fill: #bfe3f2; }
+.links .link { stroke: var(--honey-deep); stroke-width: 4; stroke-linecap: round; filter: drop-shadow(0 0 0 var(--ink)); pointer-events: none; }
+.cell .badge { font-family: 'Pixelify Sans', monospace; font-weight: 600; fill: var(--cream); stroke: var(--ink); stroke-width: 3px; paint-order: stroke; pointer-events: none; }
+.cell .badge.eaten, .cell .badge.full { fill: #f2b6a0; text-decoration: line-through; }
 .cell .made { font-family: 'Pixelify Sans', monospace; font-weight: 600; fill: var(--cream); stroke: var(--ink); stroke-width: 3px; paint-order: stroke; }
 
 .hint {

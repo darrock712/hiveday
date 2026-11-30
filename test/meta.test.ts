@@ -95,7 +95,7 @@ describe('hints', () => {
     expect(liveHint(b)).toContain('no flowers');
     b[n0] = 'flower';
     b[0] = 'flower';
-    expect(liveHint(b)).toContain('isn\'t touching');
+    expect(liveHint(b)).toContain('isn\'t next to');
   });
   it('is quiet when everything works', () => {
     const b = emptyBoard({ rocks: [], bugs: [] });
@@ -103,10 +103,17 @@ describe('hints', () => {
     b[n0] = 'flower';
     expect(liveHint(b)).toBeNull();
   });
-  it('suggests flowers between two hives when none are', () => {
+  it('points out full hives', () => {
+    const b = emptyBoard({ rocks: [], bugs: [] });
+    b[centre] = 'hive';
+    for (const c of NEIGHBOURS[centre].slice(0, 4)) b[c] = 'flower';
+    expect(liveHint(b)).toContain('full');
+    expect(afterHint(b, 60)).toContain('full hives');
+  });
+  it('suggests filling hives with room', () => {
     const b = emptyBoard({ rocks: [], bugs: [] });
     b[centre] = 'hive';
     b[n0] = 'flower';
-    expect(afterHint(b, 60)).toContain('two hives');
+    expect(afterHint(b, 60)).toContain('room');
   });
 });

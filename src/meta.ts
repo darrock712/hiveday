@@ -1,5 +1,5 @@
 // Things that last between days: streaks and the tree you grow. Pure functions.
-import { type Board, type Medal, type Tile, NEIGHBOURS, eaten, isFixed, score } from './garden.ts';
+import { type Board, type Medal, type Tile, NEIGHBOURS, isFixed, score } from './garden.ts';
 
 export function addDays(date: string, n: number): string {
   const d = new Date(`${date}T00:00:00Z`);
@@ -136,12 +136,12 @@ export function bestMove(b: Board): Move | null {
 /** One short, live hint about the board as it is now, or null when there's nothing to point out. */
 export function liveHint(b: Board): string | null {
   const s = score(b);
-  const chewed = b.some((t, i) => t === 'flower' && eaten(b, i));
-  const idleFlower = b.some((t, i) => t === 'flower' && !eaten(b, i) && !s.working.has(i));
+  const states = [...s.state.values()];
   const lonelyHive = [...s.perHive.values()].some(v => v === 0);
-  if (chewed) return '🐛 A bug is eating a flower. Move it away from the bug.';
+  if (states.includes('eaten')) return 'A bug is eating a flower. Move it away from the bug.';
+  if (states.includes('full')) return 'A hive is full: it only uses 3 flowers. Give the extra flower another hive.';
   if (lonelyHive) return 'A hive has no flowers next to it yet.';
-  if (idleFlower) return 'A flower isn\'t touching any hive, so it makes nothing.';
+  if (states.includes('idle')) return 'A flower isn\'t next to any hive, so it makes nothing.';
   return null;
 }
 
@@ -149,13 +149,16 @@ export function liveHint(b: Board): string | null {
 export function afterHint(b: Board, pct: number): string {
   if (pct >= 100) return 'Come back tomorrow for a new garden.';
   const s = score(b);
-  const chewed = b.filter((t, i) => t === 'flower' && eaten(b, i)).length;
-  const idle = b.filter((t, i) => t === 'flower' && !eaten(b, i) && !s.working.has(i)).length;
+  const count = (st: string) => [...s.state.values()].filter(x => x === st).length;
+  const chewed = count('eaten');
+  const full = count('full');
+  const idle = count('idle');
   const dryPond = b.some((t, i) => t === 'pond' && !NEIGHBOURS[i].some(n => s.working.has(n)));
-  const double = b.some((t, i) => t === 'flower' && NEIGHBOURS[i].filter(n => b[n] === 'hive').length >= 2);
+  const roomy = [...s.perHive.values()].some(v => v < 3);
   if (chewed) return `${chewed} flower${chewed > 1 ? 's were' : ' was'} next to a bug. Keep flowers away from bugs.`;
+  if (full) return `${full} flower${full > 1 ? 's' : ''} only touched full hives. Each hive uses just 3 flowers.`;
   if (idle) return `${idle} flower${idle > 1 ? 's' : ''} didn't touch a hive. Every flower can help.`;
-  if (dryPond) return 'Your pond wasn\'t next to a working flower. Put it where it doubles the most.';
-  if (!double) return 'A flower between two hives makes honey for both.';
-  return 'Try your pond in a different spot: it doubles every flower it touches.';
+  if (dryPond) return 'Your pond wasn\'t next to a working flower. A pond makes every flower it touches worth 2.';
+  if (roomy) return 'A hive had room for more flowers. Try filling every hive with 3.';
+  return 'Try your ponds in different spots: flowers next to them are worth 2.';
 }

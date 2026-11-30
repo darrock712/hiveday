@@ -58,48 +58,97 @@ export function decode(s: string): Board {
 /** Is this cell part of the board itself (can't be moved)? */
 export const isFixed = (t: Board[number]) => t === 'rock' || t === 'bug';
 
-/**
- * How much honey one flower on this cell makes: 1 per touching hive, doubled if it touches a pond,
- * and nothing at all if it touches a bug.
- */
-export function flowerValue(b: Board, cell: number): number {
-  let hives = 0;
-  let pond = false;
-  for (const n of NEIGHBOURS[cell]) {
-    if (b[n] === 'bug') return 0;
-    if (b[n] === 'hive') hives++;
-    else if (b[n] === 'pond') pond = true;
-  }
-  return pond ? hives * 2 : hives;
-}
+/** How many flowers one hive can use. */
+export const HIVE_SIZE = 3;
 
 /** Is this flower being eaten by a bug next to it? */
 export const eaten = (b: Board, cell: number) => NEIGHBOURS[cell].some(n => b[n] === 'bug');
 
-export interface Score {
-  honey: number;
-  perHive: Map<number, number>; // honey each hive collects
-  working: Set<number>; // flowers that touch a hive (and no bug)
+/**
+ * What one flower on this cell is worth to a hive: 2 next to a pond, otherwise 1,
+ * and 0 if a bug is next to it or no hive is.
+ */
+export function flowerValue(b: Board, cell: number): number {
+  let hive = false;
+  let pond = false;
+  for (const n of NEIGHBOURS[cell]) {
+    if (b[n] === 'bug') return 0;
+    if (b[n] === 'hive') hive = true;
+    else if (b[n] === 'pond') pond = true;
+  }
+  if (!hive) return 0;
+  return pond ? 2 : 1;
 }
 
-/** Every flower touching a hive makes 1 honey for that hive (2 if the flower also touches a pond). */
-export function score(b: Board): Score {
-  const perHive = new Map<number, number>();
-  const working = new Set<number>();
-  let honey = 0;
-  b.forEach((t, i) => {
-    if (t !== 'flower' || eaten(b, i)) return;
-    const pond = NEIGHBOURS[i].some(n => b[n] === 'pond');
-    for (const n of NEIGHBOURS[i]) {
-      if (b[n] !== 'hive') continue;
-      const v = pond ? 2 : 1;
-      perHive.set(n, (perHive.get(n) ?? 0) + v);
-      working.add(i);
-      honey += v;
+/**
+ * Feeds flowers to hives: each flower feeds at most one hive it touches, each hive takes at most
+ * HIVE_SIZE flowers. Flowers are tried best first, and a full hive can hand a flower over to another
+ * hive it touches. Because a flower's worth doesn't depend on which hive it feeds, this greedy is exact.
+ * Returns flower -> hive for every flower that gets used.
+ */
+export function feed(b: Board, flowers: number[]): Map<number, number> {
+  const feeds = new Map<number, number>();
+  const load = new Map<number, number[]>(); // hive -> flowers feeding it
+  const hivesOf = (f: number) => NEIGHBOURS[f].filter(n => b[n] === 'hive');
+  const place = (f: number, seen: Set<number>): boolean => {
+    for (const h of hivesOf(f)) {
+      if (seen.has(h)) continue;
+      seen.add(h);
+      const list = load.get(h) ?? [];
+      if (list.length < HIVE_SIZE) { list.push(f); load.set(h, list); feeds.set(f, h); return true; }
+      for (const g of list) {
+        if (place(g, seen)) { // move g to another hive, then f takes its spot
+          list.splice(list.indexOf(g), 1, f);
+          feeds.set(f, h);
+          return true;
+        }
+      }
     }
-  });
-  b.forEach((t, i) => { if (t === 'hive' && !perHive.has(i)) perHive.set(i, 0); });
-  return { honey, perHive, working };
+    return false;
+  };
+  const ranked = flowers.map(f => [flowerValue(b, f), f] as const).filter(([v]) => v > 0).sort((a, z) => z[0] - a[0] || a[1] - z[1]);
+  for (const [, f] of ranked) place(f, new Set());
+  return feeds;
+}
+
+export type FlowerState = 'working' | 'eaten' | 'full' | 'idle';
+
+export interface Score {
+  honey: number;
+  perHive: Map<number, number>; // how many flowers each hive is using
+  working: Set<number>; // flowers feeding a hive
+  feeds: Map<number, number>; // flower -> the hive it feeds
+  value: Map<number, number>; // honey each flower makes
+  state: Map<number, FlowerState>;
+}
+
+/**
+ * Full hives: each flower next to a hive makes honey (2 next to a pond, 0 next to a bug),
+ * but each hive only uses up to 3 flowers and each flower feeds only one hive.
+ */
+export function score(b: Board): Score {
+  const flowers = b.map((t, i) => (t === 'flower' ? i : -1)).filter(i => i >= 0);
+  const feeds = feed(b, flowers);
+  const perHive = new Map<number, number>();
+  const value = new Map<number, number>();
+  const state = new Map<number, FlowerState>();
+  let honey = 0;
+  b.forEach((t, i) => { if (t === 'hive') perHive.set(i, 0); });
+  for (const f of flowers) {
+    const h = feeds.get(f);
+    if (h !== undefined) {
+      const v = flowerValue(b, f);
+      value.set(f, v);
+      honey += v;
+      perHive.set(h, (perHive.get(h) ?? 0) + 1);
+      state.set(f, 'working');
+    } else {
+      value.set(f, 0);
+      const touchesHive = NEIGHBOURS[f].some(n => b[n] === 'hive');
+      state.set(f, eaten(b, f) ? 'eaten' : touchesHive ? 'full' : 'idle');
+    }
+  }
+  return { honey, perHive, working: new Set(feeds.keys()), feeds, value, state };
 }
 
 /** Tiles still in the tray after what's on the board. */

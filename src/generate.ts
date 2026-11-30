@@ -23,12 +23,12 @@ export function rngFrom(seed: string): () => number {
 
 // Tuning knobs.
 export const TUNING = {
-  rocks: [2, 6], // inclusive range
-  bugs: [1, 3], // hungry bugs anywhere on the board, at most one in the middle ring
-  sundayBugs: [3, 4], // Bug Sunday: more bugs (and double water in the game)
-  hives: [2, 3],
+  rocks: [3, 5], // inclusive range
+  bugs: [2, 4], // hungry bugs anywhere on the board, at most one in the middle ring
+  sundayBugs: [4, 5], // Bug Sunday: more bugs (and double water in the game)
+  hives: [3, 3],
   ponds: [1, 2],
-  flowers: [10, 13],
+  flowers: [7, 9], // about one hive-load each: space and hive size make every flower count
   /** The obvious answer must leave room for a better one, but not be hopeless. */
   obviousRange: [0.7, 0.92] as const,
 };
