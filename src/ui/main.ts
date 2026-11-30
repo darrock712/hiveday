@@ -417,3 +417,15 @@ let resizeTimer = 0;
 addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = window.setTimeout(render, 100); });
 
 open(new URL(location.href).searchParams.get('d') ?? today);
+
+// Dev only, for screenshots and reviews: ?nohelp=1 skips the how-to, ?board=<37 letters> loads a layout,
+// &submit=1 submits it, ?panel=tree opens the tree.
+if (import.meta.env.DEV) {
+  const q = new URL(location.href).searchParams;
+  if (q.get('nohelp')) showHelp = false;
+  const layout = q.get('board');
+  if (layout && layout.length === CELLS.length) board = decode(layout);
+  if (q.get('panel') === 'tree') showTree = true;
+  render();
+  if (q.get('submit')) app.querySelector<HTMLElement>('[data-act="submit"]')?.click();
+}
