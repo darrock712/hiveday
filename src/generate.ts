@@ -97,11 +97,23 @@ export function puzzleNumber(date: string): number {
 }
 
 /** The puzzle for a date, rerolling the seed until the obvious answer can be beaten. */
+/**
+ * The puzzle for a date, rerolling the seed until the obvious answer can be beaten.
+ * Some themes (like no-pond days) rarely pass; after MAX_ATTEMPTS we keep the board whose
+ * obvious answer fell furthest short of the best, so a day is never left without a puzzle.
+ */
+export const MAX_ATTEMPTS = 600;
+
 export function makePuzzle(date: string): Puzzle & { attempts: number; obvious: number } {
-  for (let attempt = 0; attempt < 300; attempt++) {
+  let fallback: (Puzzle & { attempts: number; obvious: number; ratio: number }) | null = null;
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const p = makeBoard(`hiveday-garden:${date}:${attempt}`, dayTheme(date).key);
     const q = checkQuality(p);
-    if (q.ok) return { number: puzzleNumber(date), date, ...p, best: q.best, layout: q.layout, attempts: attempt + 1, obvious: q.obvious };
+    const puzzle = { number: puzzleNumber(date), date, ...p, best: q.best, layout: q.layout, attempts: attempt + 1, obvious: q.obvious };
+    if (q.ok) return puzzle;
+    if (q.best > 0 && !q.sameHives && (!fallback || q.ratio < fallback.ratio)) fallback = { ...puzzle, ratio: q.ratio };
   }
-  throw new Error(`no good puzzle found for ${date}`);
+  if (!fallback) throw new Error(`no usable puzzle found for ${date}`);
+  const { ratio: _ratio, ...best } = fallback;
+  return best;
 }
