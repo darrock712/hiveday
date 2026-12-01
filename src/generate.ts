@@ -1,7 +1,7 @@
 // Seeded puzzle generator. The same date always gives the same board and tray.
 import { type Puzzle, type Tray, CELLS, encode } from './garden.ts';
 import { obvious, solve } from './solver.ts';
-import { isBugSunday } from './puzzles.ts';
+import { type ThemeKey, dayTheme, isBugSunday } from './puzzles.ts';
 
 export { isBugSunday };
 
@@ -25,7 +25,15 @@ export function rngFrom(seed: string): () => number {
 export const TUNING = {
   rocks: [3, 5], // inclusive range
   bugs: [2, 4], // hungry bugs anywhere on the board, at most one in the middle ring
-  sundayBugs: [4, 5], // Bug Sunday: more bugs (and double water in the game)
+  /** Weekday twists (see dayTheme): each one changes a single knob. */
+  themes: {
+    plain: {},
+    bug: { bugs: [4, 5] }, // Bug Sunday (double water in the game)
+    twoPond: { ponds: [2, 2] },
+    windy: { ponds: [0, 0] },
+    tight: { rocks: [6, 8] },
+    flower: { flowers: [10, 11] }, // more flowers than 3 hives can use: choose which to waste
+  } as Record<ThemeKey, Partial<Record<'rocks' | 'bugs' | 'ponds' | 'flowers', number[]>>>,
   hives: [3, 3],
   ponds: [1, 2],
   flowers: [7, 9], // about one hive-load each: space and hive size make every flower count
@@ -35,7 +43,9 @@ export const TUNING = {
 
 const between = (rng: () => number, [lo, hi]: number[]) => lo + Math.floor(rng() * (hi - lo + 1));
 
-export function makeBoard(seed: string, bugSunday = false): Pick<Puzzle, 'rocks' | 'bugs' | 'tray'> {
+export function makeBoard(seed: string, theme: ThemeKey | boolean = 'plain'): Pick<Puzzle, 'rocks' | 'bugs' | 'tray'> {
+  const key: ThemeKey = theme === true ? 'bug' : theme === false ? 'plain' : theme;
+  const t = { ...TUNING, ...TUNING.themes[key] };
   const rng = rngFrom(seed);
   const ids = CELLS.map((_, i) => i);
   const inner = new Set(ids.filter(i => { const [q, r] = CELLS[i]; return Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r)) <= 1; }));
@@ -48,10 +58,10 @@ export function makeBoard(seed: string, bugSunday = false): Pick<Puzzle, 'rocks'
     }
     return out.sort((a, b) => a - b);
   };
-  const rocks = pickFrom(ids, between(rng, TUNING.rocks));
+  const rocks = pickFrom(ids, between(rng, t.rocks));
   // Bugs go anywhere, but at most one in the middle ring, so there's no fixed "ring around the bugs" recipe.
   const bugs: number[] = [];
-  const nBugs = between(rng, bugSunday ? TUNING.sundayBugs : TUNING.bugs);
+  const nBugs = between(rng, t.bugs);
   while (bugs.length < nBugs) {
     const [c] = pickFrom(ids, 1);
     if (inner.has(c) && bugs.some(b => inner.has(b))) { taken.delete(c); continue; }
@@ -59,9 +69,9 @@ export function makeBoard(seed: string, bugSunday = false): Pick<Puzzle, 'rocks'
   }
   bugs.sort((a, b) => a - b);
   const tray: Tray = {
-    hive: between(rng, TUNING.hives),
-    pond: between(rng, TUNING.ponds),
-    flower: between(rng, TUNING.flowers),
+    hive: between(rng, t.hives),
+    pond: between(rng, t.ponds),
+    flower: between(rng, t.flowers),
   };
   return { rocks, bugs, tray };
 }
@@ -89,7 +99,7 @@ export function puzzleNumber(date: string): number {
 /** The puzzle for a date, rerolling the seed until the obvious answer can be beaten. */
 export function makePuzzle(date: string): Puzzle & { attempts: number; obvious: number } {
   for (let attempt = 0; attempt < 300; attempt++) {
-    const p = makeBoard(`hiveday-garden:${date}:${attempt}`, isBugSunday(date));
+    const p = makeBoard(`hiveday-garden:${date}:${attempt}`, dayTheme(date).key);
     const q = checkQuality(p);
     if (q.ok) return { number: puzzleNumber(date), date, ...p, best: q.best, layout: q.layout, attempts: attempt + 1, obvious: q.obvious };
   }

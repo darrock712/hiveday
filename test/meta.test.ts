@@ -117,3 +117,38 @@ describe('hints', () => {
     expect(afterHint(b, 60)).toContain('room');
   });
 });
+
+import { compareTip, medalOf, targets, untilMidnight } from '../src/meta.ts';
+
+describe('targets and comparing', () => {
+  it('turns medal tiers into honey numbers', () => {
+    expect(targets(12)).toEqual({ silver: 9, gold: 11, diamond: 12 });
+    expect(targets(10)).toEqual({ silver: 7, gold: 9, diamond: 10 });
+    expect(targets(8)).toEqual({ silver: 6, gold: 7, diamond: 8 }); // gold stays below the best
+    expect(targets(3)).toEqual({ silver: 1, gold: 2, diamond: 3 });
+  });
+  it('names the biggest difference from the best garden', () => {
+    const best = emptyBoard({ rocks: [], bugs: [] });
+    best[centre] = 'hive';
+    for (const c of NEIGHBOURS[centre].slice(0, 3)) best[c] = 'flower';
+    const mine = emptyBoard({ rocks: [], bugs: [] });
+    mine[centre] = 'hive';
+    mine[NEIGHBOURS[centre][0]] = 'flower';
+    mine[0] = 'flower'; mine[1] = 'flower';
+    expect(compareTip(mine, best, 33)).toContain('from 3 flowers, yours from 1');
+    expect(compareTip(best, best, 100)).toContain('best garden there is');
+  });
+  it('counts down to midnight', () => {
+    expect(untilMidnight(new Date(2026, 11, 1, 16, 48))).toBe('7h 12m');
+    expect(untilMidnight(new Date(2026, 11, 1, 23, 50))).toBe('10m');
+  });
+});
+
+describe('medals from honey', () => {
+  it('matches the targets', () => {
+    expect(medalOf(5, 8)).toBe('bronze');
+    expect(medalOf(6, 8)).toBe('silver');
+    expect(medalOf(7, 8)).toBe('gold');
+    expect(medalOf(8, 8)).toBe('diamond');
+  });
+});

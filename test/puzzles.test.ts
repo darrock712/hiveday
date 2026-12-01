@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayName, localDate, neighbours, pickDate } from '../src/puzzles.ts';
+import { dayName, dayTheme, localDate, neighbours, pickDate } from '../src/puzzles.ts';
 
 const days = ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04'];
 
@@ -33,5 +33,17 @@ describe('names and dates', () => {
   });
   it('formats local dates', () => {
     expect(localDate(new Date(2026, 11, 5))).toBe('2026-12-05');
+  });
+});
+
+describe('weekday themes', () => {
+  it('gives each weekday its twist', () => {
+    expect(dayTheme('2026-11-29').key).toBe('bug'); // Sunday
+    expect(dayTheme('2026-11-30').key).toBe('plain'); // Monday
+    expect(dayTheme('2026-12-01').name).toBe('Two-pond Tuesday');
+    expect(dayTheme('2026-12-02').key).toBe('windy');
+    expect(dayTheme('2026-12-03').key).toBe('tight');
+    expect(dayTheme('2026-12-04').key).toBe('flower');
+    expect(dayTheme('2026-12-05').key).toBe('plain'); // Saturday
   });
 });

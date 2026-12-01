@@ -204,6 +204,12 @@ describe('generator', () => {
     expect(isBugSunday('2026-12-07')).toBe(false);
     expect(makeBoard('sun', true).bugs.length).toBeGreaterThanOrEqual(4);
   });
+  it('weekday themes change the board, not the rules', () => {
+    expect(makeBoard('w', 'windy').tray.pond).toBe(0);
+    expect(makeBoard('t', 'twoPond').tray.pond).toBe(2);
+    expect(makeBoard('f', 'flower').tray.flower).toBeGreaterThanOrEqual(10);
+    expect(makeBoard('r', 'tight').rocks.length).toBeGreaterThanOrEqual(6);
+  });
   it('numbers puzzles from launch day', () => {
     expect(puzzleNumber('2026-11-29')).toBe(1);
   });

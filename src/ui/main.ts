@@ -5,9 +5,9 @@ import {
   type Board, type Medal, type Puzzle, type Tile, CELLS, NEIGHBOURS, TILES,
   decode, eaten, emptyBoard, isFixed, medalFor, percentOfBest, remaining, score,
 } from '../garden.ts';
-import { dayName, isBugSunday, localDate, neighbours, pickDate } from '../puzzles.ts';
+import { dayName, dayTheme, isBugSunday, localDate, neighbours, pickDate } from '../puzzles.ts';
 import {
-  BLOSSOMS, DROPS_FOR, DROPS_PER_FRUIT, RAIN_EVERY, addDays, afterHint, bestMove, blossomFor, cheer, growth, liveHint, nextGoal, streakInfo,
+  BLOSSOMS, DROPS_FOR, DROPS_PER_FRUIT, RAIN_EVERY, addDays, bestMove, blossomFor, cheer, compareTip, growth, liveHint, medalOf, streakInfo, targets, untilMidnight,
 } from '../meta.ts';
 import { treeSvg } from './tree.ts';
 import { icon, spriteRects } from './sprites.ts';
@@ -87,7 +87,7 @@ function results(): { date: string; medal: Medal; pct: number }[] {
     const s = loadSubmitted(d);
     if (!p || !s) continue;
     const pct = percentOfBest(s.honey, p.best);
-    out.push({ date: d, medal: medalFor(pct), pct });
+    out.push({ date: d, medal: medalOf(s.honey, p.best), pct });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
@@ -159,20 +159,28 @@ function boardHtml(b: Board, locked: boolean, s = hexSize()): string {
 }
 
 /** Spoiler-free, like Wordle: how well you did and how your tree is doing, never your layout. */
-function shareText(pct: number, medal: Medal, days: number, drops: number): string {
+function shareText(honey: number, pct: number, medal: Medal, days: number, drops: number): string {
   const filled = Math.max(1, Math.min(10, Math.round(pct / 10)));
   const bar = '🟨'.repeat(filled) + '⬜'.repeat(10 - filled);
   const g = growth(drops);
   const tree = ['🌰', '🌱', '🌿', '🌳', '🌸', '🍯'][g.index];
   const fire = days >= 2 ? ` · 🔥${days}` : '';
-  const sunday = isBugSunday(date) ? ' 🐛' : '';
-  return `Hiveday #${puzzle.number}${sunday} ${MEDAL[medal].icon} ${pct}%\n${bar}\n${tree} ${g.stage.name}${fire}\nBeat me: ${location.origin}${location.pathname}`;
+  const theme = dayTheme(date).name ? ` · ${dayTheme(date).name}` : '';
+  return `Hiveday #${puzzle.number}${theme}\n${MEDAL[medal].icon} ${honey}/${puzzle.best} honey\n${bar}\n${tree} ${g.stage.name}${fire}\nBeat me: ${location.origin}${location.pathname}`;
 }
 
 /** Just the medal you'd get right now: no thresholds, so it can't be used to hill-climb. Diamond stays a surprise. */
 function medalSoFar(pct: number): string {
-  const m = pct >= 90 ? 'gold' : medalFor(pct);
+  const raw = medalOf(score(board).honey, puzzle.best);
+  const m = raw === 'diamond' ? 'gold' : raw;
+  void pct;
   return `<span class="medal-chip" title="Medal so far">${MEDAL[m].icon}</span>`;
+}
+
+function targetsHtml(honey: number): string {
+  const t = targets(puzzle.best);
+  const tier = (icon: string, n: number) => `<span class="${honey >= n ? 'on' : ''}">${icon} ${n}</span>`;
+  return `<span class="targets">${tier('🥈', t.silver)}${tier('🥇', t.gold)}${tier('💎', t.diamond)}</span>`;
 }
 
 function growthText(drops: number): string {
@@ -216,10 +224,12 @@ function render() {
   const name = treeName();
   const g = growth(drops);
   const sunday = isBugSunday(date);
+  const theme = dayTheme(date);
+  const veteran = res.length > 0; // has played before: the rules card folds into the ? button
   const move = locked ? bestMove(board) : null;
   const blossom = BLOSSOMS[blossomFor(best)];
   const pct = percentOfBest(sc.honey, puzzle.best);
-  const medal = medalFor(pct);
+  const medal = medalOf(sc.honey, puzzle.best);
   const hint = locked ? null : liveHint(board);
   if (left[hand] === 0) hand = TILES.find(t => left[t] > 0) ?? hand;
 
@@ -235,19 +245,18 @@ function render() {
   </header>
   <nav class="days">
     ${nb.prev ? `<a href="?d=${nb.prev}" data-go="${nb.prev}">‹ Prev</a>` : '<span></span>'}
-    <span class="title">#${puzzle.number} · ${dayName(puzzle.number)}${date > today ? ' <small>(preview)</small>' : ''}</span>
+    <span class="title">#${puzzle.number} · ${dayName(puzzle.number)}${days ? ` <span class="flame" title="Days in a row">🔥${days}</span>` : ''}${date > today ? ' <small>(preview)</small>' : ''}${theme.name ? `<small class="theme">${theme.key === 'bug' ? icon('bug', 16) : ''}${theme.name} · ${theme.note}</small>` : ''}</span>
     ${nb.next ? `<a href="?d=${nb.next}" data-go="${nb.next}">Next ›</a>` : '<span></span>'}
   </nav>
-  ${sunday ? `<p class="sunday">${icon('bug', 18)} Bug Sunday: more bugs, double water for your tree!</p>` : ''}
-  ${yPuzzle && res.length ? `<button class="yesterday" data-act="yesterday">${yMine ? `Yesterday: ${MEDAL[yMine.medal].icon} ${yMine.pct}%` : 'Missed yesterday?'} · See the best garden ›</button>` : ''}
+  ${yPuzzle && res.length ? `<button class="yesterday" data-act="yesterday">${yMine ? `Yesterday: ${MEDAL[yMine.medal].icon}` : 'Missed yesterday?'} · See the best garden ›</button>` : ''}
 
   <main>
-    <ol class="rules">
+    ${veteran ? '' : `<ol class="rules">
       <li>${icon('flower', 20)} Flowers next to a ${icon('hive', 20)} hive make honey. A hive fits 3.</li>
-      <li>${icon('pond', 20)} Flowers next to a pond are worth 2.</li>
+      ${puzzle.tray.pond ? `<li>${icon('pond', 20)} Flowers next to a pond are worth 2.</li>` : ''}
       <li>${icon('bug', 20)} Bugs eat the flowers next to them.</li>
-    </ol>
-    <div class="score-line"><span class="honey">🍯 ${sc.honey}</span>${locked ? `<span class="medal-chip">${MEDAL[medal].icon} ${pct}%</span>` : placedAny ? medalSoFar(pct) : ''}</div>
+    </ol>`}
+    <div class="score-line"><span class="honey">🍯 ${sc.honey}</span>${locked ? `<span class="medal-chip">${MEDAL[medal].icon} ${sc.honey}/${puzzle.best}</span>` : placedAny ? medalSoFar(pct) : ''}</div>
 
     ${boardHtml(board, locked)}
 
@@ -268,20 +277,20 @@ function render() {
   ${showResult && locked ? `
   <div class="overlay" data-act="close">
     <div class="panel" role="dialog" aria-label="Today's result">
-      <h2 class="cheer">${cheer(pct)}</h2>
+      <h2 class="cheer">${cheer({ bronze: 0, silver: 70, gold: 90, diamond: 100 }[medal])}</h2>
       ${watered ? `<p class="watered">+${watered} 💧 for ${name || 'your tree'}${sunday ? ' (Bug Sunday ×2!)' : ''}</p>` : ''}
       ${treeHtml(drops, blossom.colour, watered)}
       <div class="score">
         <span class="medal">${MEDAL[medal].icon}</span>
-        <span><b>${sc.honey} honey</b> · ${MEDAL[medal].name} · ${pct}% of the best<br>
-        <small>${nextGoal(pct)}${days >= 2 ? ` · 🔥 ${days} days in a row` : ''}</small></span>
+        <span><b>${sc.honey} honey</b> · ${MEDAL[medal].name}${days >= 2 ? ` · 🔥 ${days} days in a row` : ''}<br>
+        ${targetsHtml(sc.honey)}</span>
       </div>
-      <p class="tip">💡 ${move ? `Moving one ${icon(move.tile, 18)} ${NAME[move.tile].toLowerCase()} could have made <b>+${move.gain} honey</b>. ` : ''}${afterHint(board, pct)}</p>
+      <p class="tip">💡 ${move ? `Moving one ${icon(move.tile, 18)} ${NAME[move.tile].toLowerCase()} could have made <b>+${move.gain} honey</b>. ` : ''}${compareTip(board, decode(puzzle.layout), pct)}</p>
       <div class="actions">
         <button class="btn primary" data-act="share">Share result</button>
         <button class="btn" data-act="close">Close</button>
       </div>
-      <p class="small">Tomorrow you can see today's best garden.</p>
+      <p class="small">Next garden in <b>${untilMidnight()}</b>. Then you can see today's best one.</p>
     </div>
   </div>` : ''}
 
@@ -377,7 +386,7 @@ app.addEventListener('click', async e => {
       const honey = score(board).honey;
       localStorage.setItem(key(date), JSON.stringify({ honey, board } satisfies Submitted));
       localStorage.removeItem(draftKey(date));
-      watered = dropsFor(date, medalFor(percentOfBest(honey, puzzle.best)));
+      watered = dropsFor(date, medalOf(honey, puzzle.best));
       showResult = true;
       break;
     }
@@ -386,7 +395,7 @@ app.addEventListener('click', async e => {
     case 'share': {
       const pct = percentOfBest(score(board).honey, puzzle.best);
       const res = results();
-      const text = shareText(pct, medalFor(pct), streakInfo(res.map(r => r.date), today).current,
+      const text = shareText(score(board).honey, pct, medalOf(score(board).honey, puzzle.best), streakInfo(res.map(r => r.date), today).current,
         res.reduce((t, r) => t + dropsFor(r.date, r.medal), 0));
       if (navigator.share && matchMedia('(pointer: coarse)').matches) {
         try { await navigator.share({ text }); } catch { /* closed the sheet */ }

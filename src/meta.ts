@@ -162,3 +162,66 @@ export function afterHint(b: Board, pct: number): string {
   if (roomy) return 'A hive had room for more flowers. Try filling every hive with 3.';
   return 'Try your ponds in different spots: flowers next to them are worth 2.';
 }
+
+// ---------- honey targets and comparing with the best garden ----------
+
+export interface Targets { silver: number; gold: number; diamond: number }
+
+/**
+ * Medal targets in honey, so players never have to work out percentages.
+ * Gold always sits at least 1 below the best, and silver below gold, even on small boards.
+ */
+export function targets(best: number): Targets {
+  const gold = Math.max(1, Math.min(Math.ceil(best * 0.9), best - 1));
+  const silver = Math.max(1, Math.min(Math.ceil(best * 0.7), gold - 1));
+  return { silver, gold, diamond: best };
+}
+
+/** The medal for a day's honey. Every submitted day earns at least bronze. */
+export function medalOf(honey: number, best: number): Medal {
+  const t = targets(best);
+  if (honey >= t.diamond) return 'diamond';
+  if (honey >= t.gold) return 'gold';
+  if (honey >= t.silver) return 'silver';
+  return 'bronze';
+}
+
+interface Summary { used: number; double: number; eaten: number; full: number; idle: number }
+
+function summary(b: Board): Summary {
+  const s = score(b);
+  const states = [...s.state.values()];
+  return {
+    used: s.working.size,
+    double: [...s.value.values()].filter(v => v === 2).length,
+    eaten: states.filter(x => x === 'eaten').length,
+    full: states.filter(x => x === 'full').length,
+    idle: states.filter(x => x === 'idle').length,
+  };
+}
+
+/**
+ * After submitting: name the biggest difference between your garden and the best one,
+ * in plain words, without showing the best layout itself.
+ */
+export function compareTip(mine: Board, best: Board, pct: number): string {
+  if (pct >= 100) return 'You found the best garden there is. Come back tomorrow!';
+  const m = summary(mine);
+  const b = summary(best);
+  if (m.eaten) return `${m.eaten} flower${m.eaten > 1 ? 's were' : ' was'} next to a bug. The best garden kept every flower away from bugs.`;
+  if (b.used > m.used) {
+    const why = m.full ? 'some of yours sat next to hives that were already full' : 'some of yours didn\'t touch a hive';
+    return `The best garden made honey from ${b.used} flowers, yours from ${m.used}: ${why}.`;
+  }
+  if (b.double > m.double) return `The best garden had ${b.double} flowers next to a pond (worth 2 each). Yours had ${m.double}.`;
+  return afterHint(mine, pct);
+}
+
+/** "7h 12m" until local midnight, when the next garden appears. */
+export function untilMidnight(now: Date = new Date()): string {
+  const next = new Date(now);
+  next.setHours(24, 0, 0, 0);
+  const mins = Math.max(1, Math.round((next.getTime() - now.getTime()) / 60000));
+  const h = Math.floor(mins / 60);
+  return h ? `${h}h ${mins % 60}m` : `${mins}m`;
+}

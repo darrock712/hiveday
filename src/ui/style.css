@@ -54,6 +54,11 @@ b { font-weight: 600; }
   background: var(--cream); font-weight: 600;
 }
 .days small { font-weight: 400; opacity: .7; }
+.days .title .theme { display: block; text-align: center; font-size: .78rem; opacity: .85; }
+.days .title .flame { margin-left: 4px; }
+.targets { display: inline-flex; gap: 10px; font-size: .9rem; }
+.targets span { opacity: .45; }
+.targets span.on { opacity: 1; font-weight: 600; }
 .sunday, .yesterday {
   display: block; width: fit-content; max-width: 100%; margin: 0 auto 6px; padding: 3px 10px; text-align: center;
   border: 2px solid var(--ink); border-radius: 6px; font: inherit; font-size: .85rem; font-weight: 600;
@@ -89,7 +94,7 @@ b { font-weight: 600; }
 .cell.hive.full .tile { fill: #ffd65e; stroke-width: 3.5; }
 .cell .slot { fill: var(--cream); stroke: var(--ink); stroke-width: 1.2; }
 .cell .slot.on { fill: var(--honey-deep); }
-.cell.empty.danger .tile { fill: #c9cf8a; }
+.cell.empty.danger .tile { fill: #d6d39a; }
 .cell.hive.lonely .tile { fill: #d9c7a0; }
 .cell.flower.working .tile { fill: #fff1a8; stroke-width: 3; }
 .cell.flower.idle svg, .cell.flower.full svg { opacity: .55; }

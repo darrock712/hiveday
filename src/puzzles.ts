@@ -42,3 +42,21 @@ export function dayName(n: number): string {
 export function isBugSunday(date: string): boolean {
   return new Date(`${date}T00:00:00Z`).getUTCDay() === 0;
 }
+
+export type ThemeKey = 'plain' | 'bug' | 'twoPond' | 'windy' | 'tight' | 'flower';
+export interface Theme { key: ThemeKey; name: string; note: string }
+
+/**
+ * Each weekday has its own twist, so no single recipe works every day.
+ * The rules never change; only the board and the tray do.
+ */
+export function dayTheme(date: string): Theme {
+  switch (new Date(`${date}T00:00:00Z`).getUTCDay()) {
+    case 0: return { key: 'bug', name: 'Bug Sunday', note: 'extra bugs · ×2 water' };
+    case 2: return { key: 'twoPond', name: 'Two-pond Tuesday', note: '2 ponds today' };
+    case 3: return { key: 'windy', name: 'Windy Wednesday', note: 'no pond today' };
+    case 4: return { key: 'tight', name: 'Tight Thursday', note: 'extra rocks' };
+    case 5: return { key: 'flower', name: 'Flower Friday', note: 'more flowers than hives can fit' };
+    default: return { key: 'plain', name: '', note: '' };
+  }
+}
